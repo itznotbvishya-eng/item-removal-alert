@@ -1,0 +1,8 @@
+title = "Item Removal Alert gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore synthetic dummy passwords used only in automated unit tests"
+paths = ['''^tests/.*\.py$''']
