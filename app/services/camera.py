@@ -33,7 +33,7 @@ def validate_frame(frame: CapturedFrame | None, max_age_seconds: float) -> bool:
     if img.ndim != 3 or img.shape[2] != 3:
         return False
     h, w = img.shape[:2]
-    return h >= 16 and w >= 16
+    return bool(h >= 16 and w >= 16)
 
 
 class CameraSource(ABC):

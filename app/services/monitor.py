@@ -13,6 +13,7 @@ from typing import Any
 import cv2
 import numpy as np
 from sqlalchemy import delete, select
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -382,7 +383,9 @@ class MonitorService:
                     )
                 )
                 db.commit()
-                return int(result.rowcount or 0)
+                if isinstance(result, CursorResult):
+                    return int(result.rowcount or 0)
+                return 0
         except SQLAlchemyError:
             logger.warning("Database error during expired alert cleanup.")
             return 0
