@@ -9,9 +9,13 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="topbar">
     <div class="topbar-inner">
-      <a class="brand" href="/">Item Removal Alert</a>
+      <a class="brand" href="/">
+        <span class="brand-mark" aria-hidden="true">◎</span>
+        <span>Item Removal Alert</span>
+      </a>
       {% if user %}
       <nav aria-label="Main navigation" class="nav-links">
         <a href="/">Dashboard</a>
@@ -25,7 +29,7 @@
       <div class="user-bar">
         <button id="theme-toggle-btn" class="btn btn-secondary btn-sm" type="button" aria-label="Toggle dark mode">Dark mode</button>
         {% if user %}
-        <span class="role-badge role-{{ user.role }}">{{ user.username }} ({{ user.role }})</span>
+        <span class="role-badge role-{{ user.role }}">{{ user.username }} · {{ user.role }}</span>
         <button id="logout-btn" class="btn btn-secondary btn-sm" type="button">Log out</button>
         {% endif %}
       </div>
@@ -33,9 +37,20 @@
   </header>
 
   <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
-  <main class="container">
+  <main id="main-content" class="container" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-dialog-title" aria-describedby="confirm-dialog-body">
+    <div class="confirm-dialog-inner">
+      <h2 id="confirm-dialog-title">Please confirm</h2>
+      <p id="confirm-dialog-body" class="muted"></p>
+      <div class="btn-row confirm-actions">
+        <button id="confirm-cancel-btn" class="btn btn-secondary" type="button">Cancel</button>
+        <button id="confirm-ok-btn" class="btn btn-danger" type="button">Confirm</button>
+      </div>
+    </div>
+  </dialog>
 
   <footer class="footer">
     <p>

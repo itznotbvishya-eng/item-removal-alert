@@ -37,6 +37,49 @@
     setTimeout(function () { el.textContent = message; }, 40);
   }
 
+  function openConfirmDialog(title, message, confirmLabel) {
+    var dlg = document.getElementById("confirm-dialog");
+    if (!dlg || typeof dlg.showModal !== "function") {
+      return Promise.resolve(window.confirm(message));
+    }
+    return new Promise(function (resolve) {
+      var titleEl = document.getElementById("confirm-dialog-title");
+      var bodyEl = document.getElementById("confirm-dialog-body");
+      var okBtn = document.getElementById("confirm-ok-btn");
+      var cancelBtn = document.getElementById("confirm-cancel-btn");
+      if (titleEl) titleEl.textContent = title;
+      if (bodyEl) bodyEl.textContent = message;
+      if (okBtn) okBtn.textContent = confirmLabel || "Confirm";
+
+      function cleanup(result) {
+        okBtn.removeEventListener("click", onOk);
+        cancelBtn.removeEventListener("click", onCancel);
+        dlg.removeEventListener("cancel", onCancel);
+        if (dlg.open) dlg.close();
+        resolve(result);
+      }
+      function onOk() { cleanup(true); }
+      function onCancel() { cleanup(false); }
+
+      okBtn.addEventListener("click", onOk);
+      cancelBtn.addEventListener("click", onCancel);
+      dlg.addEventListener("cancel", onCancel);
+      dlg.showModal();
+    });
+  }
+
+  // Highlight active navigation link for accessibility & orientation
+  (function markActiveNav() {
+    var path = window.location.pathname;
+    var links = document.querySelectorAll(".nav-links a");
+    links.forEach(function (a) {
+      if (a.getAttribute("href") === path) {
+        a.classList.add("active");
+        a.setAttribute("aria-current", "page");
+      }
+    });
+  })();
+
   function showBanner(el, message, kind) {
     if (!el) return;
     el.textContent = message;
@@ -315,13 +358,76 @@
 
         var camInd = document.getElementById("camera-indicator");
         camInd.className = st.camera_active ? "pill pill-ok" : "pill pill-err";
-        camInd.textContent = st.camera_active ? "CAMERA ACTIVE" : "CAMERA OFFLINE";
+        camInd.textContent = st.camera_active ? "✓ CAMERA ACTIVE" : "✕ CAMERA OFFLINE";
         setText(document.getElementById("camera-status-text"), st.camera_status);
 
         var detInd = document.getElementById("detector-indicator");
         detInd.className = st.detector_ready ? "pill pill-ok" : "pill pill-err";
-        detInd.textContent = st.detector_ready ? ("READY (" + st.detector_mode + ")") : "UNAVAILABLE";
+        detInd.textContent = st.detector_ready ? ("✓ READY (" + st.detector_mode + ")") : "✕ UNAVAILABLE";
         setText(document.getElementById("detector-status-text"), st.detector_status);
+
+        // Update top hero status strip with icon + plain language + contextual primary action
+        var hero = document.getElementById("hero-status");
+        var heroIcon = document.getElementById("hero-icon");
+        var heroLabel = document.getElementById("hero-state-label");
+        var heroSummary = document.getElementById("hero-summary");
+        var heroCam = document.getElementById("hero-cam-chip");
+        var heroDet = document.getElementById("hero-det-chip");
+        var heroCta = document.getElementById("hero-primary-cta");
+        if (hero && heroLabel && heroSummary && heroCta) {
+          if (heroCam) {
+            heroCam.className = st.camera_active ? "pill pill-ok" : "pill pill-err";
+            heroCam.textContent = st.camera_active ? "✓ Camera active" : "✕ Camera offline";
+          }
+          if (heroDet) {
+            heroDet.className = st.detector_ready ? "pill pill-ok" : "pill pill-err";
+            heroDet.textContent = st.detector_ready ? ("✓ Detector: " + st.detector_mode) : "✕ Detector unavailable";
+          }
+
+          if (st.degraded) {
+            hero.className = "card hero-status hero-warn";
+            setText(heroIcon, "⚠");
+            setText(heroLabel, "Camera or detector needs attention");
+            setText(heroSummary, st.error_detail || "Monitoring cannot confirm item presence right now.");
+            heroCta.href = userRole() === "admin" ? "/admin" : "/alerts";
+            heroCta.textContent = userRole() === "admin" ? "Fix Camera Setup" : "View Alerts";
+          } else if (st.state === "ALERT") {
+            hero.className = "card hero-status hero-err";
+            setText(heroIcon, "!");
+            setText(heroLabel, "Target item absent from monitored area");
+            setText(heroSummary, "Please review this alert to mark it acknowledged, dismissed, or an authorized pickup.");
+            heroCta.href = "/alerts";
+            heroCta.textContent = "Review Active Alert";
+          } else if (st.uncertain) {
+            hero.className = "card hero-status hero-warn";
+            setText(heroIcon, "?");
+            setText(heroLabel, "Can’t confirm—check camera");
+            setText(heroSummary, st.uncertainty_reason || "Confidence is low or the view changed significantly.");
+            heroCta.href = userRole() === "admin" ? "/admin" : "/alerts";
+            heroCta.textContent = userRole() === "admin" ? "Run Setup Check" : "View Alerts";
+          } else if (st.state === "POSSIBLY_ABSENT") {
+            hero.className = "card hero-status hero-warn";
+            setText(heroIcon, "…");
+            setText(heroLabel, "Checking absence delay");
+            setText(heroSummary, "Target missed briefly; waiting " + st.config.absence_delay_seconds + " s before alerting.");
+            heroCta.href = "/alerts";
+            heroCta.textContent = "View Alerts";
+          } else if (st.state === "ITEM_PRESENT") {
+            hero.className = "card hero-status hero-ok";
+            setText(heroIcon, "✓");
+            setText(heroLabel, "Target item is present");
+            setText(heroSummary, "Watching '" + st.config.target_class + "' inside the marked area. No continuous video is saved.");
+            heroCta.href = "/evaluation";
+            heroCta.textContent = "View Evaluation";
+          } else {
+            hero.className = "card hero-status";
+            setText(heroIcon, "◎");
+            setText(heroLabel, "Waiting to confirm item");
+            setText(heroSummary, "Monitoring will begin once '" + st.config.target_class + "' is seen consistently.");
+            heroCta.href = userRole() === "admin" ? "/admin" : "/alerts";
+            heroCta.textContent = userRole() === "admin" ? "Camera Setup" : "View Alerts";
+          }
+        }
 
         setText(document.getElementById("target-class"), st.config.target_class);
         var stateBadge = document.getElementById("state-badge");
@@ -390,8 +496,10 @@
     var mrBtn = document.getElementById("mock-reset-btn");
     if (mrBtn) {
       mrBtn.addEventListener("click", async function () {
-        var ok = window.confirm(
-          "Reset demo? This restores the staged item-present state and clears DEMO alerts only. Real event history will never be erased."
+        var ok = await openConfirmDialog(
+          "Reset demo?",
+          "This restores the staged item-present state and clears DEMO alerts only. Real event history will never be erased.",
+          "Reset demo"
         );
         if (!ok) return;
         try {
@@ -705,7 +813,11 @@
         var scope = document.getElementById("history-delete-scope").value;
         var msgEl = document.getElementById("history-msg");
         var label = scope === "demo" ? "DEMO alerts only" : (scope === "real" ? "REAL event history" : "ALL event history (demo + real)");
-        var ok = window.confirm("Permanently delete " + label + "? This cannot be undone.");
+        var ok = await openConfirmDialog(
+          "Delete event history?",
+          "Permanently delete " + label + "? This cannot be undone.",
+          "Delete history"
+        );
         if (!ok) return;
         try {
           var res = await apiFetch("/api/admin/history/delete", {
