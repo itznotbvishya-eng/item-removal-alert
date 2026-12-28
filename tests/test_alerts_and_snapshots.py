@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ import numpy as np
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 
+from app.db.models import AlertRecord
 from app.main import create_app
 from app.services.detector import MockDetector
 from app.services.snapshots import SnapshotStore
@@ -163,3 +165,40 @@ def test_database_error_returns_503_safely(app: Any, client: TestClient) -> None
         assert "database is locked" not in resp.text.lower()
     finally:
         app.dependency_overrides.clear()
+
+
+def test_alert_retention_cleanup_preserves_active_and_recent(app: Any) -> None:
+    old_dt = datetime.now(UTC) - timedelta(days=45)
+    recent_dt = datetime.now(UTC) - timedelta(days=2)
+
+    with app.state.session_factory() as db:
+        db.add_all(
+            [
+                AlertRecord(
+                    target_class="laptop",
+                    episode_key="ep-old-closed",
+                    is_active=False,
+                    triggered_at=old_dt,
+                ),
+                AlertRecord(
+                    target_class="laptop",
+                    episode_key="ep-old-active",
+                    is_active=True,
+                    triggered_at=old_dt,
+                ),
+                AlertRecord(
+                    target_class="laptop",
+                    episode_key="ep-recent-closed",
+                    is_active=False,
+                    triggered_at=recent_dt,
+                ),
+            ]
+        )
+        db.commit()
+
+    removed = app.state.monitor.cleanup_expired_alerts(retention_days=30)
+    assert removed == 1
+
+    with app.state.session_factory() as db:
+        remaining = {row.episode_key for row in db.query(AlertRecord).all()}
+    assert remaining == {"ep-old-active", "ep-recent-closed"}

@@ -7,12 +7,12 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import cv2
 import numpy as np
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -208,9 +208,10 @@ class MonitorService:
         if cfg is None:
             return
 
-        # Periodic retention cleanup
+        # Periodic retention cleanup (expired snapshots and closed alerts past retention)
         if now_mono - self._last_cleanup >= self.settings.cleanup_interval_seconds:
             self.snapshot_store.cleanup_expired(cfg.snapshot_retention_hours)
+            self.cleanup_expired_alerts(cfg.alert_retention_days)
             self._last_cleanup = now_mono
 
         if not self.camera.is_open:
@@ -368,6 +369,23 @@ class MonitorService:
         finally:
             with self._lock:
                 self._active_alert_id = None
+
+    def cleanup_expired_alerts(self, retention_days: int) -> int:
+        """Delete closed (inactive) alerts older than retention_days. Returns count removed."""
+        cutoff = datetime.now(UTC) - timedelta(days=max(1, retention_days))
+        try:
+            with self.session_factory() as db:
+                result = db.execute(
+                    delete(AlertRecord).where(
+                        AlertRecord.is_active.is_(False),
+                        AlertRecord.triggered_at < cutoff,
+                    )
+                )
+                db.commit()
+                return int(result.rowcount or 0)
+        except SQLAlchemyError:
+            logger.warning("Database error during expired alert cleanup.")
+            return 0
 
     def notify_alert_cleared(self, alert_id: int) -> None:
         with self._lock:
