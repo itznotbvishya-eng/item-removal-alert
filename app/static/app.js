@@ -409,6 +409,97 @@
   // Admin page
   var adminRoot = document.getElementById("admin-root");
   if (adminRoot) {
+    var regionCanvas = document.getElementById("region-canvas");
+    var regionBgImg = document.getElementById("region-bg-img");
+    var regionCtx = regionCanvas ? regionCanvas.getContext("2d") : null;
+    var dragging = false;
+    var dragStart = { x: 0, y: 0 };
+
+    function clamp(val, min, max) {
+      return Math.max(min, Math.min(max, val));
+    }
+
+    function drawRegionOverlay() {
+      if (!regionCanvas || !regionCtx) return;
+      var w = regionCanvas.width;
+      var h = regionCanvas.height;
+      regionCtx.clearRect(0, 0, w, h);
+
+      var rx = parseFloat(document.getElementById("cfg-region-x").value) || 0;
+      var ry = parseFloat(document.getElementById("cfg-region-y").value) || 0;
+      var rw = parseFloat(document.getElementById("cfg-region-w").value) || 0.2;
+      var rh = parseFloat(document.getElementById("cfg-region-h").value) || 0.2;
+
+      // Subtle guide grid when preview image is hidden
+      if (regionBgImg && regionBgImg.classList.contains("hidden")) {
+        regionCtx.strokeStyle = "rgba(88, 102, 122, 0.25)";
+        regionCtx.lineWidth = 1;
+        for (var gx = 64; gx < w; gx += 64) {
+          regionCtx.beginPath();
+          regionCtx.moveTo(gx, 0);
+          regionCtx.lineTo(gx, h);
+          regionCtx.stroke();
+        }
+        for (var gy = 60; gy < h; gy += 60) {
+          regionCtx.beginPath();
+          regionCtx.moveTo(0, gy);
+          regionCtx.lineTo(w, gy);
+          regionCtx.stroke();
+        }
+      }
+
+      regionCtx.fillStyle = "rgba(31, 92, 153, 0.18)";
+      regionCtx.strokeStyle = "#1f5c99";
+      regionCtx.lineWidth = 3;
+      regionCtx.fillRect(rx * w, ry * h, rw * w, rh * h);
+      regionCtx.strokeRect(rx * w, ry * h, rw * w, rh * h);
+    }
+
+    function pointerToNorm(evt) {
+      var rect = regionCanvas.getBoundingClientRect();
+      return {
+        x: clamp((evt.clientX - rect.left) / rect.width, 0, 1),
+        y: clamp((evt.clientY - rect.top) / rect.height, 0, 1)
+      };
+    }
+
+    if (regionCanvas) {
+      regionCanvas.addEventListener("pointerdown", function (evt) {
+        dragging = true;
+        dragStart = pointerToNorm(evt);
+        regionCanvas.setPointerCapture(evt.pointerId);
+      });
+      regionCanvas.addEventListener("pointermove", function (evt) {
+        if (!dragging) return;
+        var curr = pointerToNorm(evt);
+        var x1 = Math.min(dragStart.x, curr.x);
+        var y1 = Math.min(dragStart.y, curr.y);
+        var x2 = Math.max(dragStart.x, curr.x);
+        var y2 = Math.max(dragStart.y, curr.y);
+        var rw = Math.max(0.05, x2 - x1);
+        var rh = Math.max(0.05, y2 - y1);
+        var rx = clamp(x1, 0, 0.95);
+        var ry = clamp(y1, 0, 0.95);
+        if (rx + rw > 1) rw = 1 - rx;
+        if (ry + rh > 1) rh = 1 - ry;
+        document.getElementById("cfg-region-x").value = rx.toFixed(2);
+        document.getElementById("cfg-region-y").value = ry.toFixed(2);
+        document.getElementById("cfg-region-w").value = rw.toFixed(2);
+        document.getElementById("cfg-region-h").value = rh.toFixed(2);
+        drawRegionOverlay();
+      });
+      regionCanvas.addEventListener("pointerup", function () {
+        dragging = false;
+      });
+      regionCanvas.addEventListener("pointercancel", function () {
+        dragging = false;
+      });
+      ["cfg-region-x", "cfg-region-y", "cfg-region-w", "cfg-region-h"].forEach(function (id) {
+        var input = document.getElementById(id);
+        if (input) input.addEventListener("input", drawRegionOverlay);
+      });
+    }
+
     async function loadConfig() {
       var cfg = await apiFetch("/api/admin/config");
       document.getElementById("cfg-camera-label").value = cfg.camera_label;
@@ -424,6 +515,15 @@
       document.getElementById("cfg-region-h").value = cfg.region_h;
       document.getElementById("cfg-preview-enabled").checked = cfg.preview_enabled;
       document.getElementById("cfg-snapshots-enabled").checked = cfg.snapshots_enabled;
+      if (regionBgImg) {
+        if (cfg.preview_enabled) {
+          regionBgImg.src = "/api/preview/frame?t=" + Date.now();
+          regionBgImg.classList.remove("hidden");
+        } else {
+          regionBgImg.classList.add("hidden");
+        }
+      }
+      drawRegionOverlay();
     }
 
     document.getElementById("config-form").addEventListener("submit", async function (e) {

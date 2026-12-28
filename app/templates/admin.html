@@ -4,6 +4,16 @@
   <section class="card" aria-labelledby="config-heading">
     <h1 id="config-heading">Monitoring &amp; Privacy Configuration</h1>
     <div id="config-msg" class="alert-banner hidden" role="status"></div>
+    <div class="region-picker">
+      <p class="small muted">
+        Drag on the frame below to draw the monitored region (automatically updates Region X/Y/Width/Height).
+        Click <strong>Save Configuration</strong> to apply.
+      </p>
+      <div class="region-stage" id="region-stage">
+        <img id="region-bg-img" class="region-bg hidden" alt="Camera preview for monitored region selection">
+        <canvas id="region-canvas" width="640" height="360" aria-label="Interactive monitored region canvas"></canvas>
+      </div>
+    </div>
     <form id="config-form" class="form-grid">
       <div>
         <label for="cfg-camera-label">Camera label</label>
