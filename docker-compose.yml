@@ -1,0 +1,22 @@
+services:
+  item-removal-alert:
+    build: .
+    container_name: item-removal-alert
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      APP_ENV: development
+      APP_HTTPS_ONLY: "false"
+      SESSION_SECRET: "${SESSION_SECRET:-}"
+      SESSION_TTL_MINUTES: "60"
+      DATABASE_URL: "sqlite:////app/data/item_removal_alert.db"
+      SNAPSHOT_DIR: "/app/data/snapshots"
+      DETECTOR_MODE: "mock"
+      CAMERA_MODE: "synthetic"
+      CAMERA_SOURCE: "0"
+    volumes:
+      - app_data:/app/data
+
+volumes:
+  app_data:

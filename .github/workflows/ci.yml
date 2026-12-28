@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      APP_ENV: test
+      DETECTOR_MODE: mock
+      CAMERA_MODE: synthetic
+      SESSION_SECRET: "ci-only-ephemeral-secret-not-used-in-prod-123456789"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements-dev.txt
+
+      - name: Install pinned dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+
+      - name: Lint and formatting checks (ruff)
+        run: |
+          ruff check app tests
+          ruff format --check app tests
+
+      - name: Type check (mypy)
+        run: mypy app
+
+      - name: Run unit and API tests in mock mode
+        run: pytest --cov=app --cov-report=term-missing
+
+      - name: Build Docker container
+        run: docker build -t item-removal-alert:ci .
+
+      - name: Dependency vulnerability scan (pip-audit)
+        run: pip-audit -r requirements.txt
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

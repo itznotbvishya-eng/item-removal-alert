@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<section id="alerts-root" class="card" aria-labelledby="alerts-heading">
+  <div class="section-header">
+    <h1 id="alerts-heading">Alert History</h1>
+    <label class="inline-check">
+      <input id="active-only-filter" type="checkbox">
+      Active only
+    </label>
+  </div>
+  <div id="alerts-feedback" class="alert-banner alert-error hidden" role="alert"></div>
+  <div id="alerts-table-wrap" class="table-wrap">
+    <p class="muted">Loading alerts...</p>
+  </div>
+  <div class="pagination">
+    <button id="prev-page-btn" class="btn btn-secondary btn-sm" type="button">Previous</button>
+    <span id="page-indicator" class="small muted">Page 1</span>
+    <button id="next-page-btn" class="btn btn-secondary btn-sm" type="button">Next</button>
+  </div>
+</section>
+
+<section id="alert-detail-card" class="card hidden" aria-labelledby="detail-heading">
+  <h2 id="detail-heading">Alert Detail &amp; Audit History</h2>
+  <div id="alert-detail-content"></div>
+</section>
+{% endblock %}

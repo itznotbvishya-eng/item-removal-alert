@@ -1,0 +1,293 @@
+"""Authenticated monitoring status, preview, alert history, and operator review routes."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from fastapi.responses import FileResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.db.models import (
+    AlertEvent,
+    AlertRecord,
+    AlertReviewStatus,
+    MonitorConfig,
+    MonitorState,
+    UserRole,
+)
+from app.deps import AuthContext, get_db, require_auth, require_roles, verify_csrf
+from app.schemas import AlertReviewRequest, MockPresenceRequest
+from app.services.monitor import MonitorService
+
+router = APIRouter(prefix="/api", tags=["monitor"])
+
+
+def _iso_utc(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC).isoformat()
+
+
+def _serialize_alert(alert: AlertRecord, include_events: bool = False) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "id": alert.id,
+        "target_class": alert.target_class,
+        "message": alert.message,
+        "state": alert.state,
+        "review_status": alert.review_status,
+        "is_active": alert.is_active,
+        "has_snapshot": bool(alert.snapshot_filename),
+        "triggered_at": _iso_utc(alert.triggered_at),
+        "returned_at": _iso_utc(alert.returned_at),
+        "reviewed_at": _iso_utc(alert.reviewed_at),
+        "reviewed_by_role": alert.reviewed_by_role,
+        "review_note": alert.review_note,
+        "version": alert.version,
+    }
+    if include_events:
+        data["events"] = [
+            {
+                "id": ev.id,
+                "event_type": ev.event_type,
+                "from_state": ev.from_state,
+                "to_state": ev.to_state,
+                "actor_role": ev.actor_role,
+                "note": ev.note,
+                "created_at": _iso_utc(ev.created_at),
+            }
+            for ev in alert.events
+        ]
+    return data
+
+
+@router.get("/health")
+def health_check() -> dict[str, str]:
+    """Unauthenticated health probe (exposes no secrets or internal state)."""
+    return {"status": "ok"}
+
+
+@router.get("/status")
+def get_monitor_status(
+    request: Request,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    """Return current camera/detector health and item absence state."""
+    monitor: MonitorService = request.app.state.monitor
+    cfg = db.get(MonitorConfig, 1)
+    snap = monitor.get_status()
+    return {
+        "state": snap.state,
+        "camera_active": snap.camera_active,
+        "camera_status": snap.camera_status,
+        "detector_mode": snap.detector_mode,
+        "detector_ready": snap.detector_ready,
+        "detector_status": snap.detector_status,
+        "degraded": snap.degraded,
+        "last_frame_at": snap.last_frame_at,
+        "last_detection_count": snap.last_detection_count,
+        "item_detected_in_region": snap.item_detected_in_region,
+        "absence_elapsed_seconds": snap.absence_elapsed_seconds,
+        "active_alert_id": snap.active_alert_id,
+        "mock_item_present": snap.mock_item_present,
+        "error_detail": snap.error_detail,
+        "disclaimer": (
+            "This system reports whether a configured object is absent from a marked area. "
+            "It cannot determine why the object moved and is strictly for human review."
+        ),
+        "config": {
+            "camera_label": cfg.camera_label if cfg else "Fixed Camera 1",
+            "target_class": cfg.target_class if cfg else "laptop",
+            "min_confidence": cfg.min_confidence if cfg else 0.55,
+            "present_confirm_frames": cfg.present_confirm_frames if cfg else 3,
+            "absence_delay_seconds": cfg.absence_delay_seconds if cfg else 10.0,
+            "region_x": cfg.region_x if cfg else 0.25,
+            "region_y": cfg.region_y if cfg else 0.25,
+            "region_w": cfg.region_w if cfg else 0.50,
+            "region_h": cfg.region_h if cfg else 0.50,
+            "preview_enabled": bool(cfg.preview_enabled) if cfg else False,
+            "snapshots_enabled": bool(cfg.snapshots_enabled) if cfg else False,
+            "snapshot_retention_hours": cfg.snapshot_retention_hours if cfg else 24,
+            "alert_retention_days": cfg.alert_retention_days if cfg else 30,
+        },
+    }
+
+
+@router.get("/preview/frame")
+def get_preview_frame(
+    request: Request,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> Response:
+    """Return latest preview frame with monitored region overlay ONLY when enabled by Admin."""
+    cfg = db.get(MonitorConfig, 1)
+    if cfg is None or not cfg.preview_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Live preview is disabled by privacy configuration.",
+        )
+    monitor: MonitorService = request.app.state.monitor
+    jpeg = monitor.get_latest_preview_jpeg()
+    if jpeg is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="No valid camera frame is currently available.",
+        )
+    return Response(
+        content=jpeg,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@router.get("/alerts")
+def list_alerts(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    active_only: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    """Return bounded, paginated alert history."""
+    stmt = select(AlertRecord)
+    count_stmt = select(func.count(AlertRecord.id))
+    if active_only:
+        stmt = stmt.where(AlertRecord.is_active.is_(True))
+        count_stmt = count_stmt.where(AlertRecord.is_active.is_(True))
+
+    total = int(db.execute(count_stmt).scalar_one())
+    offset = (page - 1) * page_size
+    rows = (
+        db.execute(
+            stmt.order_by(AlertRecord.triggered_at.desc(), AlertRecord.id.desc())
+            .offset(offset)
+            .limit(page_size)
+        )
+        .scalars()
+        .all()
+    )
+    return {
+        "items": [_serialize_alert(r) for r in rows],
+        "page": page,
+        "page_size": page_size,
+        "total": total,
+    }
+
+
+@router.get("/alerts/{alert_id}")
+def get_alert(
+    alert_id: int,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    """Return single alert with append-only state/review history."""
+    alert = db.get(AlertRecord, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found.")
+    return _serialize_alert(alert, include_events=True)
+
+
+@router.get("/alerts/{alert_id}/snapshot")
+def get_alert_snapshot(
+    alert_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> FileResponse:
+    """Serve an alert snapshot strictly to authenticated users with path traversal protection."""
+    alert = db.get(AlertRecord, alert_id)
+    if alert is None or not alert.snapshot_filename:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Snapshot not found.")
+
+    monitor: MonitorService = request.app.state.monitor
+    path = monitor.snapshot_store.resolve_snapshot(alert.snapshot_filename)
+    if path is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Snapshot is unavailable or expired.",
+        )
+    return FileResponse(
+        path=path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store, max-age=0"},
+    )
+
+
+@router.post("/alerts/{alert_id}/review")
+def review_alert(
+    alert_id: int,
+    payload: AlertReviewRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_roles(UserRole.ADMIN, UserRole.OPERATOR)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Allow Operator/Admin to acknowledge, dismiss, or mark an alert as authorized pickup."""
+    alert = db.get(AlertRecord, alert_id)
+    if alert is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Alert not found.")
+
+    if alert.version != payload.expected_version:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This alert was updated by another user. Refresh and try again.",
+        )
+
+    action_map = {
+        "acknowledge": (AlertReviewStatus.ACKNOWLEDGED.value, False),
+        "dismiss": (AlertReviewStatus.DISMISSED.value, True),
+        "authorized_pickup": (AlertReviewStatus.AUTHORIZED_PICKUP.value, True),
+    }
+    new_review_status, clears_active = action_map[payload.action]
+    prev_state = alert.state
+    alert.review_status = new_review_status
+    alert.reviewed_at = datetime.now(UTC)
+    alert.reviewed_by_role = auth.user.role
+    clean_note = payload.note.strip()
+    alert.review_note = clean_note if clean_note else None
+    if clears_active:
+        alert.is_active = False
+        alert.state = MonitorState.CLEARED.value
+    alert.version += 1
+
+    db.add(
+        AlertEvent(
+            alert_id=alert.id,
+            event_type=f"REVIEW_{new_review_status}",
+            from_state=prev_state,
+            to_state=alert.state,
+            actor_role=auth.user.role,
+            note=clean_note or f"Marked as {new_review_status.lower().replace('_', ' ')}.",
+        )
+    )
+    db.commit()
+    db.refresh(alert)
+
+    if clears_active:
+        monitor: MonitorService = request.app.state.monitor
+        monitor.notify_alert_cleared(alert.id)
+
+    return _serialize_alert(alert, include_events=True)
+
+
+@router.post("/demo/mock-presence")
+def toggle_mock_presence(
+    payload: MockPresenceRequest,
+    request: Request,
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN, UserRole.OPERATOR)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Toggle simulated object presence when running in mock detector mode."""
+    monitor: MonitorService = request.app.state.monitor
+    try:
+        return monitor.set_mock_presence(payload.present)
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

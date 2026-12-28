@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="admin-root">
+  <section class="card" aria-labelledby="config-heading">
+    <h1 id="config-heading">Monitoring &amp; Privacy Configuration</h1>
+    <div id="config-msg" class="alert-banner hidden" role="status"></div>
+    <form id="config-form" class="form-grid">
+      <div>
+        <label for="cfg-camera-label">Camera label</label>
+        <input id="cfg-camera-label" name="camera_label" type="text" required maxlength="100">
+      </div>
+      <div>
+        <label for="cfg-target-class">Target object class (no people/faces)</label>
+        <input id="cfg-target-class" name="target_class" type="text" required maxlength="64" list="allowed-classes">
+        <datalist id="allowed-classes">
+          <option value="laptop"></option>
+          <option value="backpack"></option>
+          <option value="box"></option>
+          <option value="book"></option>
+          <option value="bottle"></option>
+          <option value="chair"></option>
+          <option value="suitcase"></option>
+          <option value="keyboard"></option>
+          <option value="cell phone"></option>
+        </datalist>
+      </div>
+      <div>
+        <label for="cfg-min-confidence">Minimum confidence (0.1 – 1.0)</label>
+        <input id="cfg-min-confidence" name="min_confidence" type="number" step="0.05" min="0.1" max="1.0" required>
+      </div>
+      <div>
+        <label for="cfg-confirm-frames">Confirm present frames</label>
+        <input id="cfg-confirm-frames" name="present_confirm_frames" type="number" min="1" max="60" required>
+      </div>
+      <div>
+        <label for="cfg-absence-delay">Absence delay (seconds)</label>
+        <input id="cfg-absence-delay" name="absence_delay_seconds" type="number" step="1" min="1" max="3600" required>
+      </div>
+      <div>
+        <label for="cfg-snapshot-retention">Snapshot retention (hours)</label>
+        <input id="cfg-snapshot-retention" name="snapshot_retention_hours" type="number" min="1" max="720" required>
+      </div>
+      <div>
+        <label for="cfg-alert-retention">Alert retention (days)</label>
+        <input id="cfg-alert-retention" name="alert_retention_days" type="number" min="1" max="365" required>
+      </div>
+      <div>
+        <label for="cfg-region-x">Region X (0.0 – 0.95)</label>
+        <input id="cfg-region-x" name="region_x" type="number" step="0.01" min="0" max="0.95" required>
+      </div>
+      <div>
+        <label for="cfg-region-y">Region Y (0.0 – 0.95)</label>
+        <input id="cfg-region-y" name="region_y" type="number" step="0.01" min="0" max="0.95" required>
+      </div>
+      <div>
+        <label for="cfg-region-w">Region Width (0.05 – 1.0)</label>
+        <input id="cfg-region-w" name="region_w" type="number" step="0.01" min="0.05" max="1.0" required>
+      </div>
+      <div>
+        <label for="cfg-region-h">Region Height (0.05 – 1.0)</label>
+        <input id="cfg-region-h" name="region_h" type="number" step="0.01" min="0.05" max="1.0" required>
+      </div>
+      <div class="checkbox-group">
+        <label class="inline-check">
+          <input id="cfg-preview-enabled" name="preview_enabled" type="checkbox">
+          Enable live image preview (OFF by default)
+        </label>
+        <label class="inline-check">
+          <input id="cfg-snapshots-enabled" name="snapshots_enabled" type="checkbox">
+          Enable event still snapshots (OFF by default)
+        </label>
+      </div>
+      <div class="btn-row full-span">
+        <button class="btn btn-primary" type="submit">Save Configuration</button>
+        <button id="cleanup-snapshots-btn" class="btn btn-secondary" type="button">Run Snapshot Cleanup Now</button>
+      </div>
+    </form>
+  </section>
+
+  <section class="card" aria-labelledby="users-heading">
+    <h2 id="users-heading">User &amp; Role Management</h2>
+    <div id="users-msg" class="alert-banner hidden" role="status"></div>
+    <form id="create-user-form" class="form-inline">
+      <input id="new-username" type="text" placeholder="Username" required minlength="3" maxlength="64">
+      <input id="new-password" type="password" placeholder="Password (min 10 chars)" required minlength="10" maxlength="128">
+      <select id="new-role" aria-label="Role">
+        <option value="viewer">Viewer</option>
+        <option value="operator">Operator</option>
+        <option value="admin">Admin</option>
+      </select>
+      <button class="btn btn-primary" type="submit">Add User</button>
+    </form>
+    <div id="users-table-wrap" class="table-wrap">
+      <p class="muted">Loading users...</p>
+    </div>
+  </section>
+</div>
+{% endblock %}

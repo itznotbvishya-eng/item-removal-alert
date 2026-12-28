@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local environment & secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+
+# Local data, database, snapshots (never commit footage or runtime DB)
+data/
+snapshots/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# Model weights (keep out of Git; document download & SHA-256 verification)
+models/*.onnx
+models/*.pb
+models/*.weights
+models/*.caffemodel
+models/*.pt
+models/*.pth
+models/*.tflite
+!models/README.md
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

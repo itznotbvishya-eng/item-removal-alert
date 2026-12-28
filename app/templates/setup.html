@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card auth-card" aria-labelledby="setup-heading">
+  <h1 id="setup-heading">First-Run Admin Setup</h1>
+  <p class="muted">
+    No accounts exist yet. Create the initial <strong>Admin</strong> account to secure this
+    local instance. This page disables itself permanently after setup.
+  </p>
+  <div id="setup-error" class="alert-banner alert-error hidden" role="alert"></div>
+  <form id="setup-form" novalidate>
+    <label for="setup-username">Admin username</label>
+    <input id="setup-username" name="username" type="text" required minlength="3" maxlength="64" autocomplete="username">
+
+    <label for="setup-password">Password (min 10 characters, letters &amp; numbers)</label>
+    <input id="setup-password" name="password" type="password" required minlength="10" maxlength="128" autocomplete="new-password">
+
+    <button class="btn btn-primary" type="submit">Create Admin Account</button>
+  </form>
+</section>
+{% endblock %}

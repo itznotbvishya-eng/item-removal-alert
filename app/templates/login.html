@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card auth-card" aria-labelledby="login-heading">
+  <h1 id="login-heading">Sign In</h1>
+  <p class="muted">Authorized reviewers must sign in to view status or manage alerts.</p>
+  <div id="login-error" class="alert-banner alert-error hidden" role="alert"></div>
+  <form id="login-form" novalidate>
+    <label for="login-username">Username</label>
+    <input id="login-username" name="username" type="text" required autocomplete="username">
+
+    <label for="login-password">Password</label>
+    <input id="login-password" name="password" type="password" required autocomplete="current-password">
+
+    <button class="btn btn-primary" type="submit">Sign In</button>
+  </form>
+</section>
+{% endblock %}

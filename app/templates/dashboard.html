@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="dashboard-root">
+  <div id="degraded-banner" class="alert-banner alert-warn hidden" role="alert"></div>
+  <div id="status-error" class="alert-banner alert-error hidden" role="alert"></div>
+
+  <section class="grid-2" aria-label="Monitoring status">
+    <div class="card">
+      <h1>Live Monitoring Status</h1>
+      <div class="status-row">
+        <span class="label">Camera capture:</span>
+        <span id="camera-indicator" class="pill pill-gray">Checking...</span>
+      </div>
+      <p id="camera-status-text" class="small muted">Waiting for status update...</p>
+
+      <div class="status-row">
+        <span class="label">Detector:</span>
+        <span id="detector-indicator" class="pill pill-gray">Checking...</span>
+      </div>
+      <p id="detector-status-text" class="small muted"></p>
+
+      <div class="status-row">
+        <span class="label">Target object:</span>
+        <strong id="target-class">—</strong>
+      </div>
+      <div class="status-row">
+        <span class="label">Current state:</span>
+        <span id="state-badge" class="pill pill-gray" aria-live="polite">WAITING</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Absence elapsed:</span>
+        <span id="absence-elapsed">0.0 s</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Last valid frame:</span>
+        <span id="last-frame-time">—</span>
+      </div>
+
+      {% if detector_mode == "mock" and user.role in ("admin", "operator") %}
+      <div class="demo-controls">
+        <h2>Mock Mode Demo Controls</h2>
+        <p class="small muted">Simulate placing or removing the staged object without a webcam.</p>
+        <div class="btn-row">
+          <button id="mock-present-btn" class="btn btn-secondary" type="button">Place Item in Area</button>
+          <button id="mock-absent-btn" class="btn btn-warn" type="button">Remove Item from Area</button>
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <div class="card">
+      <h2>Preview &amp; Monitored Region</h2>
+      <p class="small muted" id="preview-privacy-note">
+        Image previews are turned off by default for privacy. An Admin can enable them in Admin Settings.
+      </p>
+      <div id="preview-container" class="preview-box hidden">
+        <img id="preview-image" alt="Fixed camera preview with monitored region overlay">
+      </div>
+      <div id="preview-placeholder" class="preview-placeholder">
+        Preview disabled
+      </div>
+      <p class="small muted disclaimer-box">
+        The system reports an object&apos;s absence from the marked area and cannot determine why it moved.
+      </p>
+    </div>
+  </section>
+
+  <section class="card" aria-labelledby="active-alerts-heading">
+    <div class="section-header">
+      <h2 id="active-alerts-heading">Recent Alerts</h2>
+      <a class="btn btn-secondary btn-sm" href="/alerts">View Full History</a>
+    </div>
+    <div id="dashboard-alerts" class="table-wrap">
+      <p class="muted">Loading alerts...</p>
+    </div>
+  </section>
+</div>
+{% endblock %}
