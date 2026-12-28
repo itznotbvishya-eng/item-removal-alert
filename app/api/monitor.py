@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,6 +27,7 @@ from app.db.models import (
     AlertEvent,
     AlertRecord,
     AlertReviewStatus,
+    EvaluationRecord,
     MonitorConfig,
     MonitorState,
     UserRole,
@@ -49,14 +51,27 @@ def _iso_utc(dt: datetime | None) -> str | None:
 
 
 def _serialize_alert(alert: AlertRecord, include_events: bool = False) -> dict[str, Any]:
+    parsed_cfg: dict[str, Any] | None = None
+    if alert.config_snapshot:
+        try:
+            parsed_cfg = json.loads(alert.config_snapshot)
+        except ValueError:
+            parsed_cfg = None
     data: dict[str, Any] = {
         "id": alert.id,
         "target_class": alert.target_class,
         "message": alert.message,
+        "explanation": alert.explanation or "",
         "state": alert.state,
         "review_status": alert.review_status,
         "is_active": alert.is_active,
+        "is_demo": bool(alert.is_demo),
         "has_snapshot": bool(alert.snapshot_filename),
+        "model_name": alert.model_name or "",
+        "model_version": alert.model_version or "",
+        "config_snapshot": parsed_cfg,
+        "last_present_at": _iso_utc(alert.last_present_at),
+        "possibly_absent_at": _iso_utc(alert.possibly_absent_at),
         "triggered_at": _iso_utc(alert.triggered_at),
         "returned_at": _iso_utc(alert.returned_at),
         "reviewed_at": _iso_utc(alert.reviewed_at),
@@ -104,7 +119,12 @@ def get_monitor_status(
         "detector_ready": snap.detector_ready,
         "detector_status": snap.detector_status,
         "degraded": snap.degraded,
+        "uncertain": snap.uncertain,
+        "uncertainty_reason": snap.uncertainty_reason,
+        "processing_ms": snap.processing_ms,
         "last_frame_at": snap.last_frame_at,
+        "last_present_at": snap.last_present_at,
+        "possibly_absent_at": snap.possibly_absent_at,
         "last_detection_count": snap.last_detection_count,
         "item_detected_in_region": snap.item_detected_in_region,
         "absence_elapsed_seconds": snap.absence_elapsed_seconds,
@@ -129,6 +149,8 @@ def get_monitor_status(
             "snapshots_enabled": bool(cfg.snapshots_enabled) if cfg else False,
             "snapshot_retention_hours": cfg.snapshot_retention_hours if cfg else 24,
             "alert_retention_days": cfg.alert_retention_days if cfg else 30,
+            "model_name": cfg.model_name if cfg else "",
+            "model_version": cfg.model_version if cfg else "",
         },
     }
 
@@ -306,6 +328,69 @@ def toggle_mock_presence(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+@router.post("/demo/reset")
+def reset_demo(
+    request: Request,
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN, UserRole.OPERATOR)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Clear ONLY demo alerts and restore staged item-present state (mock mode only)."""
+    monitor: MonitorService = request.app.state.monitor
+    try:
+        return monitor.reset_demo_data()
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.get("/evaluations")
+def list_evaluations(
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_auth),
+) -> dict[str, Any]:
+    """Return actual saved model evaluations (empty list when not evaluated yet)."""
+    rows = (
+        db.execute(
+            select(EvaluationRecord).order_by(
+                EvaluationRecord.evaluated_at.desc(), EvaluationRecord.id.desc()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    items: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            lighting = json.loads(row.lighting_metrics_json or "{}")
+        except ValueError:
+            lighting = {}
+        try:
+            scenarios = json.loads(row.scenario_metrics_json or "{}")
+        except ValueError:
+            scenarios = {}
+        items.append(
+            {
+                "id": row.id,
+                "model_name": row.model_name,
+                "model_version": row.model_version,
+                "dataset_name": row.dataset_name,
+                "dataset_version": row.dataset_version,
+                "evaluated_at": _iso_utc(row.evaluated_at),
+                "precision": row.precision,
+                "recall": row.recall,
+                "false_alert_rate": row.false_alert_rate,
+                "missed_detection_rate": row.missed_detection_rate,
+                "processing_ms": row.processing_ms,
+                "lighting_metrics": lighting,
+                "scenario_metrics": scenarios,
+                "notes": row.notes,
+            }
+        )
+    return {"items": items, "total": len(items)}
 
 
 @router.post("/alerts/local-event")

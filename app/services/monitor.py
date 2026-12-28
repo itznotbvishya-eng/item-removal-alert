@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -39,6 +40,26 @@ from app.services.state_machine import AbsenceStateMachine
 logger = logging.getLogger(__name__)
 
 NEUTRAL_ALERT_MESSAGE = "Target item absent from monitored area."
+UNCERTAIN_MESSAGE = "Can’t confirm—check camera"
+SCENE_CHANGE_THRESHOLD = 35.0
+
+
+def format_alert_explanation(elapsed_seconds: float, threshold_seconds: float) -> str:
+    """Return neutral plain-language explanation of the alert evidence."""
+    return (
+        f"Target wasn’t detected for {elapsed_seconds:.1f} seconds; "
+        f"alert threshold was {threshold_seconds:.1f} seconds."
+    )
+
+
+def compute_scene_change_score(prev_frame: np.ndarray | None, curr_frame: np.ndarray) -> float:
+    """Measure global mean absolute pixel difference between consecutive resized frames."""
+    if prev_frame is None or prev_frame.shape != curr_frame.shape:
+        return 0.0
+    small_prev = cv2.resize(prev_frame, (64, 36))
+    small_curr = cv2.resize(curr_frame, (64, 36))
+    diff = cv2.absdiff(small_prev, small_curr)
+    return float(np.mean(diff))
 
 
 @dataclass
@@ -52,7 +73,12 @@ class MonitorSnapshotStatus:
     detector_ready: bool
     detector_status: str
     degraded: bool
+    uncertain: bool
+    uncertainty_reason: str | None
+    processing_ms: float | None
     last_frame_at: str | None
+    last_present_at: str | None
+    possibly_absent_at: str | None
     last_detection_count: int
     item_detected_in_region: bool
     absence_elapsed_seconds: float
@@ -119,10 +145,16 @@ class MonitorService:
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
         self._latest_frame: np.ndarray | None = None
+        self._prev_raw_frame: np.ndarray | None = None
         self._last_frame_at: str | None = None
+        self._last_present_at: datetime | None = None
+        self._possibly_absent_at: datetime | None = None
         self._last_detection_count = 0
         self._item_in_region = False
         self._absence_elapsed = 0.0
+        self._processing_ms: float | None = None
+        self._uncertain = False
+        self._uncertainty_reason: str | None = None
         self._active_alert_id: int | None = None
         self._error_detail: str | None = None
         self._last_cleanup = 0.0
@@ -223,6 +255,10 @@ class MonitorService:
             with self._lock:
                 self._error_detail = self.camera.status_message
                 self._item_in_region = False
+                self._uncertain = True
+                self._uncertainty_reason = (
+                    f"{UNCERTAIN_MESSAGE} (camera frame missing, malformed, or stale)."
+                )
             self.state_machine.update(
                 detected_in_region=False,
                 now_monotonic=now_mono,
@@ -240,46 +276,92 @@ class MonitorService:
             with self._lock:
                 self._error_detail = self.detector.status_message
                 self._last_frame_at = datetime.now(UTC).isoformat()
+                self._uncertain = True
+                self._uncertainty_reason = f"{UNCERTAIN_MESSAGE} (detector not ready)."
                 self._latest_frame = draw_monitored_region(frame, region, self.state_machine.state)
             return
 
+        # Detect large camera-view shifts (sudden lighting shift, camera bump, blockage)
+        scene_score = compute_scene_change_score(self._prev_raw_frame, frame)
+        self._prev_raw_frame = frame.copy()
+
+        t_start = time.perf_counter()
         try:
             detections = self.detector.detect(frame, cfg.target_class)
         except DetectorError as exc:
             with self._lock:
                 self._error_detail = str(exc)
+                self._uncertain = True
+                self._uncertainty_reason = f"{UNCERTAIN_MESSAGE} (detector error)."
             return
+        proc_ms = (time.perf_counter() - t_start) * 1000.0
 
         target = cfg.target_class.strip().lower()
-        matching = [
-            det
-            for det in detections
-            if det.class_name == target
-            and det.confidence >= cfg.min_confidence
-            and region.overlaps_box(det.bbox)
+        target_in_region = [
+            det for det in detections if det.class_name == target and region.overlaps_box(det.bbox)
         ]
+        matching = [det for det in target_in_region if det.confidence >= cfg.min_confidence]
+        low_conf_only = len(matching) == 0 and len(target_in_region) > 0
         found = len(matching) > 0
 
+        uncertain = False
+        uncertainty_reason: str | None = None
+        if scene_score >= SCENE_CHANGE_THRESHOLD:
+            uncertain = True
+            uncertainty_reason = (
+                f"{UNCERTAIN_MESSAGE} (significant camera view or lighting change detected)."
+            )
+        elif low_conf_only:
+            uncertain = True
+            uncertainty_reason = (
+                f"{UNCERTAIN_MESSAGE} (low-confidence detection below threshold "
+                f"{cfg.min_confidence:.2f})."
+            )
+
+        now_utc = datetime.now(UTC)
         transition = self.state_machine.update(
             detected_in_region=found,
             now_monotonic=now_mono,
             present_confirm_frames=cfg.present_confirm_frames,
             absence_delay_seconds=cfg.absence_delay_seconds,
-            frame_valid=True,
+            frame_valid=not uncertain,
         )
 
+        with self._lock:
+            if found and not uncertain:
+                self._last_present_at = now_utc
+                self._possibly_absent_at = None
+            elif (
+                transition.previous_state == MonitorState.ITEM_PRESENT
+                and transition.state == MonitorState.POSSIBLY_ABSENT
+            ):
+                self._possibly_absent_at = now_utc
+            last_present = self._last_present_at
+            possibly_absent = self._possibly_absent_at
+
         if transition.trigger_alert:
-            self._persist_alert(cfg, frame, region, transition.episode_key)
+            self._persist_alert(
+                cfg=cfg,
+                frame=frame,
+                region=region,
+                episode_key=transition.episode_key,
+                elapsed_seconds=transition.absence_elapsed_seconds,
+                last_present_at=last_present,
+                possibly_absent_at=possibly_absent,
+            )
         elif transition.item_returned:
             self._record_return()
 
         annotated = draw_monitored_region(frame, region, transition.state)
         with self._lock:
             self._latest_frame = annotated
-            self._last_frame_at = datetime.now(UTC).isoformat()
+            self._last_frame_at = now_utc.isoformat()
             self._last_detection_count = len(detections)
             self._item_in_region = found
             self._absence_elapsed = transition.absence_elapsed_seconds
+            self._processing_ms = round(proc_ms, 2)
+            self._uncertain = uncertain
+            self._uncertainty_reason = uncertainty_reason
             self._error_detail = None
 
     def _persist_alert(
@@ -288,12 +370,32 @@ class MonitorService:
         frame: np.ndarray,
         region: Region,
         episode_key: str | None,
+        elapsed_seconds: float = 0.0,
+        last_present_at: datetime | None = None,
+        possibly_absent_at: datetime | None = None,
     ) -> None:
         key = episode_key or f"ep-{uuid.uuid4().hex}"
         snapshot_name: str | None = None
         if cfg.snapshots_enabled:
             annotated = draw_monitored_region(frame, region, MonitorState.ALERT)
             snapshot_name = self.snapshot_store.save_snapshot(annotated)
+
+        is_demo = self.detector.name == "mock"
+        model_name = cfg.model_name.strip() or self.detector.name
+        model_version = cfg.model_version.strip() or (
+            "mock-v1" if is_demo else (self.settings.model_sha256[:12] or "unversioned")
+        )
+        explanation = format_alert_explanation(elapsed_seconds, cfg.absence_delay_seconds)
+        config_snapshot = json.dumps(
+            {
+                "target_class": cfg.target_class,
+                "min_confidence": cfg.min_confidence,
+                "absence_delay_seconds": cfg.absence_delay_seconds,
+                "present_confirm_frames": cfg.present_confirm_frames,
+                "region": [cfg.region_x, cfg.region_y, cfg.region_w, cfg.region_h],
+            }
+        )
+        now_utc = datetime.now(UTC)
 
         try:
             with self.session_factory() as db:
@@ -308,16 +410,47 @@ class MonitorService:
                 alert = AlertRecord(
                     target_class=cfg.target_class,
                     message=NEUTRAL_ALERT_MESSAGE,
+                    explanation=explanation,
                     state=MonitorState.ALERT.value,
                     review_status=AlertReviewStatus.OPEN.value,
                     is_active=True,
+                    is_demo=is_demo,
                     episode_key=key,
                     snapshot_filename=snapshot_name,
-                    triggered_at=datetime.now(UTC),
+                    model_name=model_name,
+                    model_version=model_version,
+                    config_snapshot=config_snapshot,
+                    last_present_at=last_present_at,
+                    possibly_absent_at=possibly_absent_at,
+                    triggered_at=now_utc,
                     version=1,
                 )
                 db.add(alert)
                 db.flush()
+                if last_present_at is not None:
+                    db.add(
+                        AlertEvent(
+                            alert_id=alert.id,
+                            event_type="LAST_PRESENT",
+                            from_state=None,
+                            to_state=MonitorState.ITEM_PRESENT.value,
+                            actor_role="system",
+                            note="Target item last confirmed present in monitored region.",
+                            created_at=last_present_at,
+                        )
+                    )
+                if possibly_absent_at is not None:
+                    db.add(
+                        AlertEvent(
+                            alert_id=alert.id,
+                            event_type="POSSIBLY_ABSENT",
+                            from_state=MonitorState.ITEM_PRESENT.value,
+                            to_state=MonitorState.POSSIBLY_ABSENT.value,
+                            actor_role="system",
+                            note="Target item first missed; waiting for confirmation delay.",
+                            created_at=possibly_absent_at,
+                        )
+                    )
                 db.add(
                     AlertEvent(
                         alert_id=alert.id,
@@ -325,7 +458,8 @@ class MonitorService:
                         from_state=MonitorState.POSSIBLY_ABSENT.value,
                         to_state=MonitorState.ALERT.value,
                         actor_role="system",
-                        note=NEUTRAL_ALERT_MESSAGE,
+                        note=explanation,
+                        created_at=now_utc,
                     )
                 )
                 db.commit()
@@ -414,7 +548,16 @@ class MonitorService:
                 detector_ready=det_ready,
                 detector_status=self.detector.status_message,
                 degraded=degraded,
+                uncertain=self._uncertain,
+                uncertainty_reason=self._uncertainty_reason,
+                processing_ms=self._processing_ms,
                 last_frame_at=self._last_frame_at,
+                last_present_at=(
+                    self._last_present_at.isoformat() if self._last_present_at else None
+                ),
+                possibly_absent_at=(
+                    self._possibly_absent_at.isoformat() if self._possibly_absent_at else None
+                ),
                 last_detection_count=self._last_detection_count,
                 item_detected_in_region=self._item_in_region,
                 absence_elapsed_seconds=round(self._absence_elapsed, 2),
@@ -439,3 +582,101 @@ class MonitorService:
             raise RuntimeError("Mock presence toggle is only available in mock detector mode.")
         self.detector.set_item_present(present)
         return {"mock_item_present": present}
+
+    def reset_demo_data(self) -> dict[str, Any]:
+        """Clear ONLY demo alerts and restore staged item-present state.
+
+        Strictly refuses to run outside mock/demo mode and NEVER deletes real event history.
+        """
+        if not isinstance(self.detector, MockDetector):
+            raise RuntimeError("Reset demo is only available in demo (mock) mode.")
+        removed = 0
+        with self.session_factory() as db:
+            result = db.execute(delete(AlertRecord).where(AlertRecord.is_demo.is_(True)))
+            db.commit()
+            if isinstance(result, CursorResult):
+                removed = int(result.rowcount or 0)
+        self.detector.set_item_present(True)
+        with self._lock:
+            self._active_alert_id = None
+            self._absence_elapsed = 0.0
+            self._uncertain = False
+            self._uncertainty_reason = None
+            self._possibly_absent_at = None
+            self._last_present_at = datetime.now(UTC)
+            self.state_machine.restore(MonitorState.ITEM_PRESENT, None)
+        return {"removed_demo_alerts": removed, "state": MonitorState.ITEM_PRESENT.value}
+
+    def run_setup_check(self, num_frames: int = 5) -> dict[str, Any]:
+        """Short pre-monitoring detection check showing consistency in the selected region."""
+        cfg = self._load_config()
+        if cfg is None:
+            return {"ready": False, "reason": "Configuration unavailable."}
+        if not self.camera.is_open:
+            self.camera.open()
+        if not self.camera.is_open:
+            return {
+                "ready": False,
+                "reason": self.camera.status_message,
+                "frames_checked": 0,
+                "frames_detected": 0,
+            }
+        if not self.detector.is_ready:
+            return {
+                "ready": False,
+                "reason": self.detector.status_message,
+                "frames_checked": 0,
+                "frames_detected": 0,
+            }
+
+        region = Region(x=cfg.region_x, y=cfg.region_y, w=cfg.region_w, h=cfg.region_h)
+        target = cfg.target_class.strip().lower()
+        checked = 0
+        detected = 0
+        confidences: list[float] = []
+        timings_ms: list[float] = []
+        for _ in range(max(1, min(10, num_frames))):
+            captured = self.camera.read()
+            if not validate_frame(captured, self.settings.max_frame_age_seconds):
+                continue
+            assert captured is not None
+            t0 = time.perf_counter()
+            try:
+                dets = self.detector.detect(captured.image, target)
+            except DetectorError as exc:
+                return {
+                    "ready": False,
+                    "reason": str(exc),
+                    "frames_checked": checked,
+                    "frames_detected": detected,
+                }
+            timings_ms.append((time.perf_counter() - t0) * 1000.0)
+            checked += 1
+            hits = [
+                d
+                for d in dets
+                if d.class_name == target
+                and d.confidence >= cfg.min_confidence
+                and region.overlaps_box(d.bbox)
+            ]
+            if hits:
+                detected += 1
+                confidences.append(max(h.confidence for h in hits))
+
+        avg_ms = round(sum(timings_ms) / len(timings_ms), 2) if timings_ms else None
+        avg_conf = round(sum(confidences) / len(confidences), 3) if confidences else None
+        consistent = checked > 0 and detected == checked
+        return {
+            "ready": True,
+            "consistent": consistent,
+            "frames_checked": checked,
+            "frames_detected": detected,
+            "avg_confidence": avg_conf,
+            "avg_processing_ms": avg_ms,
+            "detector_mode": self.detector.name,
+            "target_class": cfg.target_class,
+            "disclaimer": (
+                "Setup checks confirm current visibility only and do not guarantee "
+                "real-world detection accuracy."
+            ),
+        }

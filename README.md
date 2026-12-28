@@ -120,6 +120,14 @@ Training a custom model is **completely optional** — Demo Mode and Browser Cam
 
 If you want to train and evaluate a custom non-person object detector (dataset validation & train/val/test split, optional Ultralytics YOLO training + ONNX export, SHA-256 verification, and precision/recall/false-alert rate evaluation), see [ml/README.md](ml/README.md).
 
+## Pages & Key Features
+
+- **Dashboard (`/`)**: Live status, camera-active indicator, uncertainty banner (`"Can’t confirm—check camera"` on low confidence, stale frames, or significant camera/lighting change), real processing speed (`ms / frame` or `Unavailable`), alert delay threshold, **Demo Mode** controls (including **Reset demo** with confirmation), and **Browser Camera Mode (Local)**.
+- **Alerts (`/alerts`)**: Paginated alert history with clear **DEMO** vs **REAL** badges, plain-language evidence explanations (e.g., `"Target wasn’t detected for 12.0 seconds; alert threshold was 10.0 seconds."`), model name/version traceability, append-only timeline (`LAST_PRESENT` → `POSSIBLY_ABSENT` → `ALERT_TRIGGERED` → `ITEM_RETURNED` → reviewer actions), and UTC storage displayed in local time.
+- **Evaluation (`/evaluation`)**: Displays **actual** measured results from a clearly identified labeled test set (precision, recall, false-alert rate, missed-detection rate, processing speed, lighting conditions: bright/dim/changed background, and staged scenarios: brief miss, partial occlusion, item returned, actual removal, different object). Shows **"Not evaluated yet"** when no real evaluation exists and rejects mock/demo names.
+- **Admin (`/admin`)**: Drag-to-draw monitored region picker, target class/delay/model traceability settings, **Pre-Monitoring Setup Check** + staged test checklist, privacy defaults (preview and snapshots OFF by default), **Event History Deletion** (with explicit confirmation and demo/real separation), and user/role management.
+- **Accessibility**: Keyboard-accessible controls, readable light/dark themes, text labels alongside color pills, and a live screen-reader announcer (`role="status"`, `aria-live="polite"`) for state changes and new alerts.
+
 ## Roles & Permissions
 
 All permissions are enforced **server-side** on every route (`401` when unauthenticated, `403` when forbidden).

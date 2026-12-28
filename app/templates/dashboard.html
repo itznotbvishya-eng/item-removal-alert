@@ -2,6 +2,7 @@
 {% block content %}
 <div id="dashboard-root">
   <div id="degraded-banner" class="alert-banner alert-warn hidden" role="alert"></div>
+  <div id="uncertain-banner" class="alert-banner alert-warn hidden" role="alert"></div>
   <div id="status-error" class="alert-banner alert-error hidden" role="alert"></div>
 
   <div class="card mode-bar" role="region" aria-label="Monitoring mode selector">
@@ -81,6 +82,14 @@
         <span id="absence-elapsed">0.0 s</span>
       </div>
       <div class="status-row">
+        <span class="label">Alert delay threshold:</span>
+        <span id="delay-threshold">—</span>
+      </div>
+      <div class="status-row">
+        <span class="label">Processing speed:</span>
+        <span id="processing-speed">Unavailable</span>
+      </div>
+      <div class="status-row">
         <span class="label">Last valid frame:</span>
         <span id="last-frame-time">—</span>
       </div>
@@ -93,6 +102,7 @@
           <button id="mock-present-btn" class="btn btn-secondary" type="button">Place Item in Area</button>
           <button id="mock-brief-miss-btn" class="btn btn-secondary" type="button">Simulate Brief Miss</button>
           <button id="mock-absent-btn" class="btn btn-warn" type="button">Remove Item from Area</button>
+          <button id="mock-reset-btn" class="btn btn-danger" type="button">Reset demo</button>
         </div>
       </div>
       {% endif %}

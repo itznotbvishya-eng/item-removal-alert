@@ -30,6 +30,13 @@
     if (el) el.textContent = text;
   }
 
+  function announceSR(message) {
+    var el = document.getElementById("sr-announcer");
+    if (!el || !message) return;
+    el.textContent = "";
+    setTimeout(function () { el.textContent = message; }, 40);
+  }
+
   function showBanner(el, message, kind) {
     if (!el) return;
     el.textContent = message;
@@ -92,7 +99,7 @@
     var table = document.createElement("table");
     var thead = document.createElement("thead");
     var hrow = document.createElement("tr");
-    ["ID", "Triggered (Local)", "Target", "Message", "State", "Review", "Actions"].forEach(function (h) {
+    ["ID", "Source", "Triggered (Local)", "Target", "Message", "State", "Review", "Actions"].forEach(function (h) {
       var th = document.createElement("th");
       th.textContent = h;
       hrow.appendChild(th);
@@ -104,9 +111,17 @@
     items.forEach(function (item) {
       var tr = document.createElement("tr");
       tr.appendChild(makeCell("#" + item.id));
+
+      var srcTd = document.createElement("td");
+      var srcSpan = document.createElement("span");
+      srcSpan.className = "pill " + (item.is_demo ? "badge-demo" : "badge-real");
+      srcSpan.textContent = item.is_demo ? "DEMO" : "REAL";
+      srcTd.appendChild(srcSpan);
+      tr.appendChild(srcTd);
+
       tr.appendChild(makeCell(formatLocalTime(item.triggered_at)));
       tr.appendChild(makeCell(item.target_class));
-      tr.appendChild(makeCell(item.message));
+      tr.appendChild(makeCell(item.explanation ? (item.message + " — " + item.explanation) : item.message));
 
       var stTd = document.createElement("td");
       var stSpan = document.createElement("span");
@@ -248,6 +263,9 @@
   // Dashboard page
   var dashRoot = document.getElementById("dashboard-root");
   if (dashRoot) {
+    var lastAnnouncedState = null;
+    var lastAnnouncedAlertId = null;
+
     async function handleReview(item, action) {
       var errEl = document.getElementById("status-error");
       hideBanner(errEl);
@@ -265,6 +283,7 @@
     async function refreshDashboard() {
       var errEl = document.getElementById("status-error");
       var degEl = document.getElementById("degraded-banner");
+      var uncEl = document.getElementById("uncertain-banner");
       try {
         var st = await apiFetch("/api/status");
         window.__iraConfig = st.config;
@@ -279,6 +298,21 @@
           hideBanner(degEl);
         }
 
+        if (st.uncertain && st.uncertainty_reason) {
+          showBanner(uncEl, st.uncertainty_reason, "warn");
+        } else {
+          hideBanner(uncEl);
+        }
+
+        if (lastAnnouncedState !== null && st.state !== lastAnnouncedState) {
+          announceSR("Monitoring state changed to " + st.state);
+        }
+        lastAnnouncedState = st.state;
+        if (st.active_alert_id && st.active_alert_id !== lastAnnouncedAlertId) {
+          announceSR("New alert triggered: Target item absent from monitored area.");
+        }
+        lastAnnouncedAlertId = st.active_alert_id;
+
         var camInd = document.getElementById("camera-indicator");
         camInd.className = st.camera_active ? "pill pill-ok" : "pill pill-err";
         camInd.textContent = st.camera_active ? "CAMERA ACTIVE" : "CAMERA OFFLINE";
@@ -292,8 +326,13 @@
         setText(document.getElementById("target-class"), st.config.target_class);
         var stateBadge = document.getElementById("state-badge");
         stateBadge.className = statePillClass(st.state);
-        stateBadge.textContent = st.state;
+        stateBadge.textContent = st.uncertain ? (st.state + " — UNCERTAIN") : st.state;
         setText(document.getElementById("absence-elapsed"), st.absence_elapsed_seconds.toFixed(1) + " s");
+        setText(document.getElementById("delay-threshold"), st.config.absence_delay_seconds + " s");
+        setText(
+          document.getElementById("processing-speed"),
+          typeof st.processing_ms === "number" ? (st.processing_ms.toFixed(1) + " ms / frame") : "Unavailable"
+        );
         setText(document.getElementById("last-frame-time"), formatLocalTime(st.last_frame_at));
 
         var prevBox = document.getElementById("preview-container");
@@ -348,6 +387,23 @@
       });
     }
 
+    var mrBtn = document.getElementById("mock-reset-btn");
+    if (mrBtn) {
+      mrBtn.addEventListener("click", async function () {
+        var ok = window.confirm(
+          "Reset demo? This restores the staged item-present state and clears DEMO alerts only. Real event history will never be erased."
+        );
+        if (!ok) return;
+        try {
+          await apiFetch("/api/demo/reset", { method: "POST" });
+          announceSR("Demo reset complete. Item restored to present.");
+          await refreshDashboard();
+        } catch (err) {
+          showBanner(document.getElementById("status-error"), err.message, "error");
+        }
+      });
+    }
+
     refreshDashboard();
     setInterval(refreshDashboard, 2000);
   }
@@ -367,11 +423,21 @@
         box.innerHTML = "";
         var info = document.createElement("p");
         info.textContent =
-          "Alert #" + detail.id + " — " + detail.message +
-          " (State: " + detail.state + ", Review: " + detail.review_status +
-          ", Triggered: " + formatLocalTime(detail.triggered_at) +
-          ", Returned: " + formatLocalTime(detail.returned_at) + ")";
+          "Alert #" + detail.id + " [" + (detail.is_demo ? "DEMO" : "REAL") + "] — " + detail.message +
+          (detail.explanation ? " " + detail.explanation : "") +
+          " (State: " + detail.state + ", Review: " + detail.review_status + ")";
         box.appendChild(info);
+
+        var trace = document.createElement("p");
+        trace.className = "small muted";
+        trace.textContent =
+          "Model: " + (detail.model_name || "Unavailable") +
+          " | Version: " + (detail.model_version || "Unavailable") +
+          " | Last confirmed present: " + formatLocalTime(detail.last_present_at) +
+          " | Possibly absent: " + formatLocalTime(detail.possibly_absent_at) +
+          " | Triggered: " + formatLocalTime(detail.triggered_at) +
+          " | Returned: " + formatLocalTime(detail.returned_at);
+        box.appendChild(trace);
 
         if (detail.has_snapshot) {
           var img = document.createElement("img");
@@ -549,6 +615,8 @@
       document.getElementById("cfg-absence-delay").value = cfg.absence_delay_seconds;
       document.getElementById("cfg-snapshot-retention").value = cfg.snapshot_retention_hours;
       document.getElementById("cfg-alert-retention").value = cfg.alert_retention_days;
+      document.getElementById("cfg-model-name").value = cfg.model_name || "";
+      document.getElementById("cfg-model-version").value = cfg.model_version || "";
       document.getElementById("cfg-region-x").value = cfg.region_x;
       document.getElementById("cfg-region-y").value = cfg.region_y;
       document.getElementById("cfg-region-w").value = cfg.region_w;
@@ -580,6 +648,8 @@
             absence_delay_seconds: parseFloat(document.getElementById("cfg-absence-delay").value),
             snapshot_retention_hours: parseInt(document.getElementById("cfg-snapshot-retention").value, 10),
             alert_retention_days: parseInt(document.getElementById("cfg-alert-retention").value, 10),
+            model_name: document.getElementById("cfg-model-name").value.trim(),
+            model_version: document.getElementById("cfg-model-version").value.trim(),
             region_x: parseFloat(document.getElementById("cfg-region-x").value),
             region_y: parseFloat(document.getElementById("cfg-region-y").value),
             region_w: parseFloat(document.getElementById("cfg-region-w").value),
@@ -603,6 +673,51 @@
         showBanner(msgEl, err.message, "error");
       }
     });
+
+    var setupCheckBtn = document.getElementById("setup-check-btn");
+    if (setupCheckBtn) {
+      setupCheckBtn.addEventListener("click", async function () {
+        var box = document.getElementById("setup-check-result");
+        box.className = "disclaimer-box";
+        box.textContent = "Running pre-monitoring detection check...";
+        try {
+          var res = await apiFetch("/api/admin/setup-check", { method: "POST" });
+          if (!res.ready) {
+            box.textContent = "Check failed: " + (res.reason || "Camera or detector unavailable.");
+            return;
+          }
+          var speed = typeof res.avg_processing_ms === "number" ? (res.avg_processing_ms + " ms") : "Unavailable";
+          var conf = typeof res.avg_confidence === "number" ? res.avg_confidence.toFixed(2) : "Unavailable";
+          box.textContent =
+            (res.consistent ? "Consistent detection verified: " : "Inconsistent detection: ") +
+            res.frames_detected + "/" + res.frames_checked + " frames matched '" + res.target_class +
+            "' (avg confidence: " + conf + ", avg speed: " + speed + ", mode: " + res.detector_mode + "). " +
+            res.disclaimer;
+        } catch (err) {
+          box.textContent = "Setup check error: " + err.message;
+        }
+      });
+    }
+
+    var historyDelBtn = document.getElementById("history-delete-btn");
+    if (historyDelBtn) {
+      historyDelBtn.addEventListener("click", async function () {
+        var scope = document.getElementById("history-delete-scope").value;
+        var msgEl = document.getElementById("history-msg");
+        var label = scope === "demo" ? "DEMO alerts only" : (scope === "real" ? "REAL event history" : "ALL event history (demo + real)");
+        var ok = window.confirm("Permanently delete " + label + "? This cannot be undone.");
+        if (!ok) return;
+        try {
+          var res = await apiFetch("/api/admin/history/delete", {
+            method: "POST",
+            body: JSON.stringify({ scope: scope, confirm: true })
+          });
+          showBanner(msgEl, "Deleted " + res.removed + " record(s) from scope: " + res.scope + ".", "ok");
+        } catch (err) {
+          showBanner(msgEl, err.message, "error");
+        }
+      });
+    }
 
     async function loadUsers() {
       var data = await apiFetch("/api/admin/users");
@@ -696,5 +811,160 @@
 
     loadConfig();
     loadUsers();
+  }
+
+  // Evaluation page
+  var evalRoot = document.getElementById("evaluation-root");
+  if (evalRoot) {
+    function fmtMetric(val) {
+      return typeof val === "number" ? (val * 100).toFixed(1) + "%" : "Unavailable";
+    }
+
+    function fmtMs(val) {
+      return typeof val === "number" ? val.toFixed(1) + " ms" : "Unavailable";
+    }
+
+    function makeTile(label, value) {
+      var div = document.createElement("div");
+      div.className = "metric-tile";
+      var l = document.createElement("div");
+      l.className = "metric-label";
+      l.textContent = label;
+      var v = document.createElement("div");
+      v.className = "metric-value";
+      v.textContent = value;
+      div.appendChild(l);
+      div.appendChild(v);
+      return div;
+    }
+
+    function renderKVTable(title, obj) {
+      var wrap = document.createElement("div");
+      var h = document.createElement("h3");
+      h.textContent = title;
+      wrap.appendChild(h);
+      var table = document.createElement("table");
+      var tbody = document.createElement("tbody");
+      var keys = Object.keys(obj || {});
+      if (keys.length === 0) {
+        var tr = document.createElement("tr");
+        tr.appendChild(makeCell("Not evaluated yet"));
+        tbody.appendChild(tr);
+      } else {
+        keys.forEach(function (k) {
+          var tr = document.createElement("tr");
+          tr.appendChild(makeCell(k.replace(/_/g, " ")));
+          var val = obj[k];
+          var txt = val && typeof val === "object" ? (val.result || JSON.stringify(val)) : String(val || "Unavailable");
+          tr.appendChild(makeCell(txt));
+          tbody.appendChild(tr);
+        });
+      }
+      table.appendChild(tbody);
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    async function loadEvaluations() {
+      var container = document.getElementById("eval-list");
+      var data = await apiFetch("/api/evaluations");
+      container.innerHTML = "";
+      if (!data.items || data.items.length === 0) {
+        var empty = document.createElement("div");
+        empty.className = "disclaimer-box";
+        empty.textContent =
+          "Not evaluated yet. No trained model evaluation results have been recorded. " +
+          "To evaluate a real detector without fabricating metrics, label a held-out test set, " +
+          "run ml/evaluate_detector.py, and record the resulting JSON metrics here (Admin only).";
+        container.appendChild(empty);
+        return;
+      }
+
+      data.items.forEach(function (ev) {
+        var card = document.createElement("div");
+        card.className = "card";
+        var h = document.createElement("h2");
+        h.textContent = ev.model_name + " (" + ev.model_version + ")";
+        card.appendChild(h);
+
+        var meta = document.createElement("p");
+        meta.className = "small muted";
+        meta.textContent =
+          "Test set: " + ev.dataset_name + " v" + ev.dataset_version +
+          " | Evaluated: " + formatLocalTime(ev.evaluated_at);
+        card.appendChild(meta);
+
+        var grid = document.createElement("div");
+        grid.className = "metric-grid";
+        grid.appendChild(makeTile("Precision", fmtMetric(ev.precision)));
+        grid.appendChild(makeTile("Recall", fmtMetric(ev.recall)));
+        grid.appendChild(makeTile("False-alert rate", fmtMetric(ev.false_alert_rate)));
+        grid.appendChild(makeTile("Missed-detection rate", fmtMetric(ev.missed_detection_rate)));
+        grid.appendChild(makeTile("Processing speed", fmtMs(ev.processing_ms)));
+        card.appendChild(grid);
+
+        card.appendChild(renderKVTable("By Lighting Condition", ev.lighting_metrics));
+        card.appendChild(renderKVTable("Staged Test Scenarios", ev.scenario_metrics));
+
+        if (ev.notes) {
+          var n = document.createElement("p");
+          n.className = "small muted";
+          n.textContent = "Notes: " + ev.notes;
+          card.appendChild(n);
+        }
+        container.appendChild(card);
+      });
+    }
+
+    var evalForm = document.getElementById("eval-create-form");
+    if (evalForm) {
+      evalForm.addEventListener("submit", async function (e) {
+        e.preventDefault();
+        var fb = document.getElementById("eval-feedback");
+        function optNum(id) {
+          var raw = document.getElementById(id).value.trim();
+          return raw === "" ? null : parseFloat(raw);
+        }
+        function optText(id) {
+          return document.getElementById(id).value.trim() || "Unavailable";
+        }
+        try {
+          await apiFetch("/api/admin/evaluations", {
+            method: "POST",
+            body: JSON.stringify({
+              model_name: document.getElementById("ev-model-name").value.trim(),
+              model_version: document.getElementById("ev-model-version").value.trim(),
+              dataset_name: document.getElementById("ev-dataset-name").value.trim(),
+              dataset_version: document.getElementById("ev-dataset-version").value.trim(),
+              precision: optNum("ev-precision"),
+              recall: optNum("ev-recall"),
+              false_alert_rate: optNum("ev-false-alert"),
+              missed_detection_rate: optNum("ev-missed-det"),
+              processing_ms: optNum("ev-proc-ms"),
+              notes: document.getElementById("ev-notes").value.trim(),
+              lighting_metrics: {
+                bright: { result: optText("ev-light-bright") },
+                dim: { result: optText("ev-light-dim") },
+                changed_background: { result: optText("ev-light-bg") }
+              },
+              scenario_metrics: {
+                brief_miss: { result: optText("ev-sc-brief") },
+                partial_occlusion: { result: optText("ev-sc-occlusion") },
+                item_returned: { result: optText("ev-sc-return") },
+                actual_removal: { result: optText("ev-sc-removal") },
+                different_object: { result: optText("ev-sc-other") }
+              }
+            })
+          });
+          showBanner(fb, "Evaluation report saved.", "ok");
+          evalForm.reset();
+          await loadEvaluations();
+        } catch (err) {
+          showBanner(fb, err.message, "error");
+        }
+      });
+    }
+
+    loadEvaluations();
   }
 })();

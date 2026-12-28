@@ -55,6 +55,14 @@
         <input id="cfg-alert-retention" name="alert_retention_days" type="number" min="1" max="365" required>
       </div>
       <div>
+        <label for="cfg-model-name">Model name (traceability)</label>
+        <input id="cfg-model-name" name="model_name" type="text" maxlength="100" placeholder="Optional">
+      </div>
+      <div>
+        <label for="cfg-model-version">Model version (traceability)</label>
+        <input id="cfg-model-version" name="model_version" type="text" maxlength="64" placeholder="Optional">
+      </div>
+      <div>
         <label for="cfg-region-x">Region X (0.0 – 0.95)</label>
         <input id="cfg-region-x" name="region_x" type="number" step="0.01" min="0" max="0.95" required>
       </div>
@@ -82,9 +90,41 @@
       </div>
       <div class="btn-row full-span">
         <button class="btn btn-primary" type="submit">Save Configuration</button>
+        <button id="setup-check-btn" class="btn btn-secondary" type="button">Run Pre-Monitoring Setup Check</button>
         <button id="cleanup-snapshots-btn" class="btn btn-secondary" type="button">Run Snapshot Cleanup Now</button>
       </div>
     </form>
+    <div id="setup-check-result" class="disclaimer-box hidden" role="status"></div>
+    <details class="setup-checklist">
+      <summary>Staged Camera Setup Test Checklist</summary>
+      <ul>
+        <li><strong>Lighting changes:</strong> Dim/brighten the area briefly and confirm uncertainty messaging appears when unstable.</li>
+        <li><strong>Brief miss:</strong> Cover or remove the item briefly (&lt; delay) and verify no alert triggers.</li>
+        <li><strong>Partial blockage:</strong> Partially occlude the item and observe confidence / detection consistency.</li>
+        <li><strong>Item return:</strong> Remove past delay, then return the item and confirm return is logged in the timeline.</li>
+        <li><strong>Actual removal:</strong> Remove past delay and confirm one neutral alert is recorded with explanation.</li>
+        <li><strong>Another object moving:</strong> Move a different object through the region and check for false alerts.</li>
+      </ul>
+      <p class="small muted">Setup checks confirm current visibility only and do not guarantee real-world accuracy.</p>
+    </details>
+  </section>
+
+  <section class="card" aria-labelledby="history-heading">
+    <h2 id="history-heading">Event History Deletion</h2>
+    <p class="small muted">
+      Clearly distinguish <strong>demo data</strong> from <strong>real event history</strong>.
+      Deletion is permanent and requires explicit confirmation.
+    </p>
+    <div id="history-msg" class="alert-banner hidden" role="status"></div>
+    <div class="form-inline">
+      <label for="history-delete-scope" class="sr-only">History scope to delete</label>
+      <select id="history-delete-scope">
+        <option value="demo">Demo alerts only (safe)</option>
+        <option value="real">Real event history only</option>
+        <option value="all">All event history (demo + real)</option>
+      </select>
+      <button id="history-delete-btn" class="btn btn-danger" type="button">Delete Selected History</button>
+    </div>
   </section>
 
   <section class="card" aria-labelledby="users-heading">

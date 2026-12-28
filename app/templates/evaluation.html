@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block content %}
+<div id="evaluation-root">
+  <section class="card" aria-labelledby="eval-heading">
+    <h1 id="eval-heading">Model Evaluation</h1>
+    <p class="muted">
+      Reports actual measured performance from a clearly identified, labeled test set.
+      Mock-mode simulations are <strong>never</strong> counted as ML evaluation metrics.
+    </p>
+    <div id="eval-feedback" class="alert-banner hidden" role="status"></div>
+    <div id="eval-list">
+      <p class="muted">Loading evaluation results...</p>
+    </div>
+  </section>
+
+  {% if user.role == "admin" %}
+  <section class="card" aria-labelledby="eval-form-heading">
+    <h2 id="eval-form-heading">Record Real Test-Set Evaluation (Admin)</h2>
+    <p class="small muted">
+      Enter metrics produced by <code>ml/evaluate_detector.py</code> on your held-out test set.
+      Leave any unmeasured metric blank — the page will display <strong>Unavailable</strong>.
+      Mock/demo names are rejected by the server.
+    </p>
+    <form id="eval-create-form" class="form-grid">
+      <div>
+        <label for="ev-model-name">Model name</label>
+        <input id="ev-model-name" type="text" required maxlength="100" placeholder="e.g. yolov8n-laptop">
+      </div>
+      <div>
+        <label for="ev-model-version">Model version / SHA-256 prefix</label>
+        <input id="ev-model-version" type="text" required maxlength="64" placeholder="e.g. v1.0-a1b2c3d4">
+      </div>
+      <div>
+        <label for="ev-dataset-name">Test-set name</label>
+        <input id="ev-dataset-name" type="text" required maxlength="120" placeholder="e.g. desk-laptop-test">
+      </div>
+      <div>
+        <label for="ev-dataset-version">Test-set version</label>
+        <input id="ev-dataset-version" type="text" required maxlength="64" placeholder="e.g. 1.0">
+      </div>
+      <div>
+        <label for="ev-precision">Precision (0.0 – 1.0)</label>
+        <input id="ev-precision" type="number" step="0.001" min="0" max="1">
+      </div>
+      <div>
+        <label for="ev-recall">Recall (0.0 – 1.0)</label>
+        <input id="ev-recall" type="number" step="0.001" min="0" max="1">
+      </div>
+      <div>
+        <label for="ev-false-alert">False-alert rate (0.0 – 1.0)</label>
+        <input id="ev-false-alert" type="number" step="0.001" min="0" max="1">
+      </div>
+      <div>
+        <label for="ev-missed-det">Missed-detection rate (0.0 – 1.0)</label>
+        <input id="ev-missed-det" type="number" step="0.001" min="0" max="1">
+      </div>
+      <div>
+        <label for="ev-proc-ms">Processing speed (ms/frame)</label>
+        <input id="ev-proc-ms" type="number" step="0.1" min="0" max="60000">
+      </div>
+      <div class="full-span">
+        <label for="ev-notes">Notes / limitations observed</label>
+        <input id="ev-notes" type="text" maxlength="1000" placeholder="Lighting, occlusion, camera angle notes">
+      </div>
+      <div class="full-span">
+        <h3>Lighting Condition Results (optional)</h3>
+      </div>
+      <div>
+        <label for="ev-light-bright">Bright lighting note / rate</label>
+        <input id="ev-light-bright" type="text" maxlength="120" placeholder="e.g. recall 0.92 or Not tested">
+      </div>
+      <div>
+        <label for="ev-light-dim">Dim lighting note / rate</label>
+        <input id="ev-light-dim" type="text" maxlength="120" placeholder="e.g. recall 0.74 or Not tested">
+      </div>
+      <div>
+        <label for="ev-light-bg">Changed background note / rate</label>
+        <input id="ev-light-bg" type="text" maxlength="120" placeholder="e.g. false-alert 0.08 or Not tested">
+      </div>
+      <div class="full-span">
+        <h3>Staged Test Scenarios (optional)</h3>
+      </div>
+      <div>
+        <label for="ev-sc-brief">Brief miss</label>
+        <input id="ev-sc-brief" type="text" maxlength="120" placeholder="e.g. 0 false alerts / 10 trials">
+      </div>
+      <div>
+        <label for="ev-sc-occlusion">Partial occlusion</label>
+        <input id="ev-sc-occlusion" type="text" maxlength="120" placeholder="e.g. uncertain flagged / 5 trials">
+      </div>
+      <div>
+        <label for="ev-sc-return">Item returned</label>
+        <input id="ev-sc-return" type="text" maxlength="120" placeholder="e.g. returned in 10/10 trials">
+      </div>
+      <div>
+        <label for="ev-sc-removal">Actual removal</label>
+        <input id="ev-sc-removal" type="text" maxlength="120" placeholder="e.g. alerted in 9/10 trials">
+      </div>
+      <div>
+        <label for="ev-sc-other">Different object entering/leaving</label>
+        <input id="ev-sc-other" type="text" maxlength="120" placeholder="e.g. ignored in 8/10 trials">
+      </div>
+      <div class="full-span btn-row">
+        <button class="btn btn-primary" type="submit">Save Evaluation Report</button>
+      </div>
+    </form>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}

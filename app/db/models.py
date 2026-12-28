@@ -126,6 +126,10 @@ class MonitorConfig(Base):
     snapshot_retention_hours: Mapped[int] = mapped_column(Integer, nullable=False, default=24)
     alert_retention_days: Mapped[int] = mapped_column(Integer, nullable=False, default=30)
 
+    # Optional model traceability metadata configured by Admin
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, onupdate=_utcnow
     )
@@ -141,6 +145,7 @@ class AlertRecord(Base):
     message: Mapped[str] = mapped_column(
         String(255), nullable=False, default="Target item absent from monitored area."
     )
+    explanation: Mapped[str] = mapped_column(String(280), nullable=False, default="")
     state: Mapped[str] = mapped_column(
         String(32), nullable=False, default=MonitorState.ALERT.value, index=True
     )
@@ -148,9 +153,19 @@ class AlertRecord(Base):
         String(32), nullable=False, default=AlertReviewStatus.OPEN.value, index=True
     )
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    is_demo: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
     episode_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     snapshot_filename: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
+    # Model & configuration traceability (no personal data)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False, default="")
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    config_snapshot: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+    last_present_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    possibly_absent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     triggered_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow, index=True
     )
@@ -170,6 +185,29 @@ class AlertRecord(Base):
         cascade="all, delete-orphan",
         order_by="AlertEvent.created_at.asc()",
     )
+
+
+class EvaluationRecord(Base):
+    """Stores actual, user-submitted model evaluation results (never mock/fabricated data)."""
+
+    __tablename__ = "evaluations"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    dataset_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    dataset_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    evaluated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_utcnow, index=True
+    )
+    precision: Mapped[float | None] = mapped_column(Float, nullable=True)
+    recall: Mapped[float | None] = mapped_column(Float, nullable=True)
+    false_alert_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    missed_detection_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
+    processing_ms: Mapped[float | None] = mapped_column(Float, nullable=True)
+    lighting_metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    scenario_metrics_json: Mapped[str] = mapped_column(Text, nullable=False, default="{}")
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
 
 
 class AlertEvent(Base):

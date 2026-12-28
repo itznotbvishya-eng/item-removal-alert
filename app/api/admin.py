@@ -2,18 +2,26 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password, validate_password_policy
-from app.db.models import MonitorConfig, User, UserRole, UserSession
+from app.db.models import AlertRecord, EvaluationRecord, MonitorConfig, User, UserRole, UserSession
 from app.deps import AuthContext, get_db, require_roles, verify_csrf
-from app.schemas import CreateUserRequest, MonitorConfigUpdate, UpdateUserRequest
+from app.schemas import (
+    CreateUserRequest,
+    EvaluationCreateRequest,
+    HistoryDeleteRequest,
+    MonitorConfigUpdate,
+    UpdateUserRequest,
+)
 from app.services.monitor import MonitorService
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -60,6 +68,8 @@ def get_config(
         "snapshots_enabled": cfg.snapshots_enabled,
         "snapshot_retention_hours": cfg.snapshot_retention_hours,
         "alert_retention_days": cfg.alert_retention_days,
+        "model_name": cfg.model_name,
+        "model_version": cfg.model_version,
         "updated_at": _iso_utc(cfg.updated_at),
     }
 
@@ -94,8 +104,104 @@ def update_config(
         "snapshots_enabled": cfg.snapshots_enabled,
         "snapshot_retention_hours": cfg.snapshot_retention_hours,
         "alert_retention_days": cfg.alert_retention_days,
+        "model_name": cfg.model_name,
+        "model_version": cfg.model_version,
         "updated_at": _iso_utc(cfg.updated_at),
     }
+
+
+@router.post("/setup-check")
+def run_camera_setup_check(
+    request: Request,
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Run a short detection consistency check in the selected region before monitoring."""
+    monitor: MonitorService = request.app.state.monitor
+    return monitor.run_setup_check(num_frames=5)
+
+
+@router.post("/evaluations", status_code=status.HTTP_201_CREATED)
+def create_evaluation(
+    payload: EvaluationCreateRequest,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Record actual evaluation metrics from a labeled test set (rejects mock/demo names)."""
+    record = EvaluationRecord(
+        model_name=payload.model_name.strip(),
+        model_version=payload.model_version.strip(),
+        dataset_name=payload.dataset_name.strip(),
+        dataset_version=payload.dataset_version.strip(),
+        evaluated_at=datetime.now(UTC),
+        precision=payload.precision,
+        recall=payload.recall,
+        false_alert_rate=payload.false_alert_rate,
+        missed_detection_rate=payload.missed_detection_rate,
+        processing_ms=payload.processing_ms,
+        lighting_metrics_json=json.dumps(payload.lighting_metrics),
+        scenario_metrics_json=json.dumps(payload.scenario_metrics),
+        notes=payload.notes.strip(),
+    )
+    db.add(record)
+    db.commit()
+    db.refresh(record)
+    return {
+        "id": record.id,
+        "model_name": record.model_name,
+        "model_version": record.model_version,
+        "dataset_name": record.dataset_name,
+        "dataset_version": record.dataset_version,
+        "evaluated_at": _iso_utc(record.evaluated_at),
+    }
+
+
+@router.delete("/evaluations/{eval_id}")
+def delete_evaluation(
+    eval_id: int,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, str]:
+    record = db.get(EvaluationRecord, eval_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Evaluation record not found."
+        )
+    db.delete(record)
+    db.commit()
+    return {"status": "deleted"}
+
+
+@router.post("/history/delete")
+def delete_event_history(
+    payload: HistoryDeleteRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Delete alert history with explicit confirmation and demo/real separation."""
+    if not payload.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Explicit confirmation is required before deleting event history.",
+        )
+
+    stmt = delete(AlertRecord)
+    if payload.scope == "demo":
+        stmt = stmt.where(AlertRecord.is_demo.is_(True))
+    elif payload.scope == "real":
+        stmt = stmt.where(AlertRecord.is_demo.is_(False))
+
+    result = db.execute(stmt)
+    db.commit()
+    removed = int(result.rowcount or 0) if isinstance(result, CursorResult) else 0
+
+    monitor: MonitorService = request.app.state.monitor
+    monitor.notify_alert_cleared(-1)
+    return {"scope": payload.scope, "removed": removed}
 
 
 @router.post("/snapshots/cleanup")

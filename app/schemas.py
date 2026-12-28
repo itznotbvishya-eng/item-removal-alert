@@ -45,6 +45,8 @@ class MonitorConfigUpdate(BaseModel):
     snapshots_enabled: bool = False
     snapshot_retention_hours: int = Field(ge=1, le=720)
     alert_retention_days: int = Field(ge=1, le=365)
+    model_name: str = Field(default="", max_length=100)
+    model_version: str = Field(default="", max_length=64)
 
     @field_validator("target_class")
     @classmethod
@@ -82,3 +84,37 @@ class LocalCameraEventRequest(BaseModel):
 
     event_type: Literal["trigger", "return"]
     episode_key: str = Field(min_length=4, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")
+
+
+class EvaluationCreateRequest(BaseModel):
+    """Validated real model evaluation report (never mock-mode metrics)."""
+
+    model_name: str = Field(min_length=1, max_length=100)
+    model_version: str = Field(min_length=1, max_length=64)
+    dataset_name: str = Field(min_length=1, max_length=120)
+    dataset_version: str = Field(min_length=1, max_length=64)
+    precision: float | None = Field(default=None, ge=0.0, le=1.0)
+    recall: float | None = Field(default=None, ge=0.0, le=1.0)
+    false_alert_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    missed_detection_rate: float | None = Field(default=None, ge=0.0, le=1.0)
+    processing_ms: float | None = Field(default=None, ge=0.0, le=60000.0)
+    lighting_metrics: dict[str, dict[str, float | int | str | None]] = Field(default_factory=dict)
+    scenario_metrics: dict[str, dict[str, float | int | str | None]] = Field(default_factory=dict)
+    notes: str = Field(default="", max_length=1000)
+
+    @field_validator("model_name")
+    @classmethod
+    def reject_mock_model_label(cls, value: str) -> str:
+        cleaned = value.strip()
+        if cleaned.lower() in {"mock", "demo", "synthetic", "fake"}:
+            raise ValueError(
+                "Mock or demo mode results cannot be recorded as real ML evaluation metrics."
+            )
+        return cleaned
+
+
+class HistoryDeleteRequest(BaseModel):
+    """Explicitly confirmed event history deletion request."""
+
+    scope: Literal["demo", "real", "all"]
+    confirm: bool

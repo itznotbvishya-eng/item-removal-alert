@@ -192,6 +192,26 @@ def create_app(
             },
         )
 
+    @application.get("/evaluation", response_class=HTMLResponse)
+    def evaluation_page(
+        request: Request,
+        db: Session = Depends(get_db),
+        auth: AuthContext | None = Depends(get_optional_auth),
+    ) -> Response:
+        if not has_any_users(db):
+            return RedirectResponse(url="/setup", status_code=302)
+        if auth is None:
+            return RedirectResponse(url="/login", status_code=302)
+        return templates.TemplateResponse(
+            request=request,
+            name="evaluation.html",
+            context={
+                "title": "Model Evaluation — Item Removal Alert",
+                "user": auth.user,
+                "csrf_token": auth.session.csrf_token,
+            },
+        )
+
     @application.get("/admin", response_class=HTMLResponse)
     def admin_page(
         request: Request,

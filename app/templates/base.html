@@ -16,6 +16,7 @@
       <nav aria-label="Main navigation" class="nav-links">
         <a href="/">Dashboard</a>
         <a href="/alerts">Alerts</a>
+        <a href="/evaluation">Evaluation</a>
         {% if user.role == "admin" %}
         <a href="/admin">Admin</a>
         {% endif %}
@@ -31,6 +32,7 @@
     </div>
   </header>
 
+  <div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
   <main class="container">
     {% block content %}{% endblock %}
   </main>
