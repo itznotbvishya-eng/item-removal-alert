@@ -41,7 +41,7 @@ jobs:
         run: mypy app
 
       - name: Run unit and API tests in mock mode
-        run: pytest --cov=app --cov-report=term-missing
+        run: python -m pytest --cov=app --cov-report=term-missing
 
       - name: Build Docker container
         run: docker build -t item-removal-alert:ci .
