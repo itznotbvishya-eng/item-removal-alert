@@ -1,6 +1,6 @@
-# Optional dependencies for custom object detector training.
+# Optional pinned dependencies for custom object detector training.
 # NOT required to run the web app, tests, Docker container, or CI.
-ultralytics>=8.3.0
-torch>=2.3.0
-onnx>=1.16.0
-onnxruntime>=1.18.0
+ultralytics==8.3.94
+torch==2.6.0
+onnx==1.17.0
+onnxruntime==1.21.0

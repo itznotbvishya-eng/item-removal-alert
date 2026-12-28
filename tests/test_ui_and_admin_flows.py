@@ -212,3 +212,56 @@ def test_local_camera_event_metadata_api(app: Any, client: TestClient) -> None:
     assert r3.status_code == 200
     assert r3.json()["status"] == "returned"
     assert r3.json()["alert"]["is_active"] is False
+
+
+def test_detect_frame_rbac_and_no_silent_mock_fallback(app: Any, client: TestClient) -> None:
+    import cv2
+    import numpy as np
+
+    ok, encoded = cv2.imencode(".jpg", np.zeros((64, 64, 3), dtype=np.uint8))
+    assert ok
+    img_bytes = encoded.tobytes()
+
+    # Unauthenticated -> 401
+    assert (
+        client.post(
+            "/api/detect/frame",
+            files={"file": ("frame.jpg", img_bytes, "image/jpeg")},
+        ).status_code
+        == 401
+    )
+
+    admin_csrf = setup_admin(client)
+    vw_client, vw_csrf = create_and_login(
+        app, client, admin_csrf, "viewer4", "ViewerPass123", "viewer"
+    )
+    assert (
+        vw_client.post(
+            "/api/detect/frame",
+            files={"file": ("frame.jpg", img_bytes, "image/jpeg")},
+            headers={"X-CSRF-Token": vw_csrf},
+        ).status_code
+        == 403
+    )
+
+    # Missing CSRF -> 403
+    assert (
+        client.post(
+            "/api/detect/frame",
+            files={"file": ("frame.jpg", img_bytes, "image/jpeg")},
+        ).status_code
+        == 403
+    )
+
+    # In mock mode, refuses to silently substitute mock detections (returns explicit 503)
+    resp = client.post(
+        "/api/detect/frame",
+        files={"file": ("frame.jpg", img_bytes, "image/jpeg")},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert resp.status_code == 503
+    assert "demo mode" in resp.json()["detail"].lower()
+
+    # Confirm zero frames/videos were written to snapshot_dir
+    snap_dir = app.state.settings.snapshot_path
+    assert not snap_dir.exists() or list(snap_dir.iterdir()) == []

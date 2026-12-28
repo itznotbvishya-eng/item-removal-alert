@@ -247,6 +247,16 @@
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+        var vTracks = stream.getVideoTracks();
+        if (!vTracks || vTracks.length === 0) {
+          showErr("No video track received from camera device. Use Demo Mode instead.");
+          stopCamera();
+          return;
+        }
+        vTracks[0].addEventListener("ended", function () {
+          stopCamera();
+          showErr("Camera disconnected unexpectedly. Monitoring stopped — reconnect or switch to Demo Mode.");
+        });
         videoEl.srcObject = stream;
         await videoEl.play();
         if (activeBadge) {
@@ -300,7 +310,9 @@
     stopBtn.addEventListener("click", stopCamera);
   }
 
+  window.__iraStopLocalCamera = stopCamera;
   window.addEventListener("beforeunload", stopCamera);
+  window.addEventListener("pagehide", stopCamera);
 
   // Brief miss simulator for Demo Mode
   var briefMissBtn = document.getElementById("mock-brief-miss-btn");

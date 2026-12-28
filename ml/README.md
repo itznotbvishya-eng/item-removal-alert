@@ -85,7 +85,10 @@ Expected `test_predictions.json` format (mapping image stem → list of predicte
 - **Precision**: `TP / (TP + FP)` — how often a predicted target box is actually the target item.
 - **Recall**: `TP / (TP + FN)` — how often the present target item is detected.
 - **F1 Score**: Harmonic mean of precision and recall.
-- **False-Alert Rate (Object-Absent Backgrounds)**: `background_images_with_false_negative_or_fp / total_background_images` — rate at which empty background scenes produce spurious detections.
+- **mAP@0.5 (`map_50`)**: Confidence-ranked interpolated average precision at IoU ≥ 0.50.
+- **False-Alert Rate (Object-Absent Backgrounds)**: `background_images_with_spurious_detection / total_background_images`.
+
+`prepare_dataset.py` also detects duplicate images across splits by SHA-256 hash (preventing train/val/test data leakage) and records `dataset_source` / `dataset_license` in `split_summary.json`. `train_detector.py` saves `model_metadata.json` alongside the trained weights (class names, training config, provenance, ONNX SHA-256, and limitations).
 
 ## 5. Model Limitations
 

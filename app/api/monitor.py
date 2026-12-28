@@ -5,7 +5,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+import cv2
+import numpy as np
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from fastapi.responses import FileResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -20,7 +32,10 @@ from app.db.models import (
 )
 from app.deps import AuthContext, get_db, require_auth, require_roles, verify_csrf
 from app.schemas import AlertReviewRequest, LocalCameraEventRequest, MockPresenceRequest
+from app.services.detector import DetectorError, Region
 from app.services.monitor import NEUTRAL_ALERT_MESSAGE, MonitorService
+
+MAX_FRAME_UPLOAD_BYTES = 2 * 1024 * 1024
 
 router = APIRouter(prefix="/api", tags=["monitor"])
 
@@ -366,3 +381,85 @@ def record_local_camera_event(
     db.commit()
     db.refresh(active)
     return {"status": "returned", "alert": _serialize_alert(active)}
+
+
+@router.post("/detect/frame")
+async def detect_local_frame(
+    request: Request,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    _auth: AuthContext = Depends(require_roles(UserRole.ADMIN, UserRole.OPERATOR)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Run local ONNX object inference on one uploaded browser-camera frame in memory.
+
+    Frames are NEVER written to disk or stored. Refuses to silently substitute mock
+    results when a real model is unavailable.
+    """
+    monitor: MonitorService = request.app.state.monitor
+    detector = monitor.detector
+    if detector.name != "opencv_dnn" or not detector.is_ready:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Real ONNX detector is not configured or ready "
+                f"({detector.status_message}). Switch to Demo Mode or configure MODEL_PATH "
+                "and MODEL_SHA256 in .env."
+            ),
+        )
+
+    raw = await file.read(MAX_FRAME_UPLOAD_BYTES + 1)
+    if not raw or len(raw) > MAX_FRAME_UPLOAD_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Frame image is empty or exceeds the 2 MB limit.",
+        )
+
+    np_buf = np.frombuffer(raw, dtype=np.uint8)
+    frame = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
+    if frame is None or frame.size == 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file could not be decoded as a valid image frame.",
+        )
+
+    cfg = db.get(MonitorConfig, 1)
+    target_class = cfg.target_class if cfg else "laptop"
+    min_conf = cfg.min_confidence if cfg else 0.55
+    region = Region(
+        x=cfg.region_x if cfg else 0.25,
+        y=cfg.region_y if cfg else 0.25,
+        w=cfg.region_w if cfg else 0.50,
+        h=cfg.region_h if cfg else 0.50,
+    )
+
+    try:
+        detections = detector.detect(frame, target_class)
+    except DetectorError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"Real detector inference failed: {exc}",
+        ) from exc
+
+    matched = [
+        {
+            "class_name": d.class_name,
+            "confidence": round(d.confidence, 4),
+            "bbox": [
+                round(d.bbox.x1, 4),
+                round(d.bbox.y1, 4),
+                round(d.bbox.x2, 4),
+                round(d.bbox.y2, 4),
+            ],
+            "in_region": region.overlaps_box(d.bbox),
+        }
+        for d in detections
+        if d.confidence >= min_conf
+    ]
+    return {
+        "detector_mode": detector.name,
+        "target_class": target_class,
+        "min_confidence": min_conf,
+        "found_in_region": any(item["in_region"] for item in matched),
+        "detections": matched,
+    }

@@ -220,6 +220,95 @@ class MockDetector(ObjectDetector):
         return valid
 
 
+def parse_yolo_outputs(
+    outputs: Any,
+    classes: list[str],
+    target_class: str,
+    input_size: int = 640,
+    min_confidence: float = 0.25,
+    nms_threshold: float = 0.45,
+) -> list[Detection]:
+    """Parse YOLOv5 (1, N, 5+C) or Ultralytics YOLOv8 (1, 4+C, N) ONNX output arrays."""
+    if outputs is None:
+        return []
+    try:
+        arr = np.asarray(outputs, dtype=np.float32)
+    except (TypeError, ValueError):
+        return []
+
+    if arr.ndim == 3 and arr.shape[0] == 1:
+        arr = arr[0]
+    if arr.ndim != 2 or arr.size == 0:
+        return []
+
+    # Ultralytics YOLOv8/v11 exports shape (4 + num_classes, num_anchors) -> transpose
+    num_classes = len(classes)
+    is_yolov8_layout = arr.shape[0] == (4 + num_classes) and arr.shape[1] > arr.shape[0]
+    if is_yolov8_layout:
+        arr = arr.T
+        has_objectness = False
+    elif arr.shape[1] == (5 + num_classes):
+        has_objectness = True
+    elif arr.shape[1] == (4 + num_classes):
+        has_objectness = False
+    elif arr.shape[1] >= 6:
+        has_objectness = True
+    else:
+        return []
+
+    target = target_class.strip().lower()
+    if target in DISALLOWED_CLASSES:
+        return []
+
+    raw_boxes: list[list[float]] = []
+    raw_scores: list[float] = []
+    candidates: list[Detection] = []
+
+    for row in arr:
+        scores = row[5:] if has_objectness else row[4:]
+        if scores.size == 0:
+            continue
+        class_id = int(np.argmax(scores))
+        if class_id < 0 or class_id >= num_classes:
+            continue
+        label = classes[class_id]
+        if label in DISALLOWED_CLASSES or label != target:
+            continue
+        obj_conf = float(row[4]) if has_objectness else 1.0
+        cls_conf = float(scores[class_id])
+        conf = obj_conf * cls_conf
+        if not math.isfinite(conf) or conf < min_confidence or conf > 1.0:
+            continue
+        cx, cy, w, h = (
+            float(row[0]) / input_size,
+            float(row[1]) / input_size,
+            float(row[2]) / input_size,
+            float(row[3]) / input_size,
+        )
+        x1 = max(0.0, min(1.0, cx - w / 2.0))
+        y1 = max(0.0, min(1.0, cy - h / 2.0))
+        x2 = max(0.0, min(1.0, cx + w / 2.0))
+        y2 = max(0.0, min(1.0, cy + h / 2.0))
+        box = BoundingBox(x1, y1, x2, y2)
+        checked = validate_detection(Detection(label, conf, box))
+        if checked is None:
+            continue
+        raw_boxes.append([x1, y1, x2 - x1, y2 - y1])
+        raw_scores.append(checked.confidence)
+        candidates.append(checked)
+
+    if not candidates:
+        return []
+
+    indices = cv2.dnn.NMSBoxes(raw_boxes, raw_scores, min_confidence, nms_threshold)
+    if len(indices) == 0:
+        return []
+    kept: list[Detection] = []
+    for idx in np.asarray(indices).reshape(-1):
+        kept.append(candidates[int(idx)])
+    return kept
+
+
 class OpenCVDNNDetector(ObjectDetector):
     """OpenCV DNN ONNX detector with mandatory SHA-256 checksum verification before load."""
 
@@ -308,33 +397,9 @@ class OpenCVDNNDetector(ObjectDetector):
         )
         self._net.setInput(blob)
         outputs = self._net.forward()
-        arr = np.asarray(outputs)
-        if arr.ndim == 3 and arr.shape[0] == 1:
-            arr = arr[0]
-        if arr.ndim != 2 or arr.shape[1] < 6:
-            return []
-
-        results: list[Detection] = []
-        target = target_class.strip().lower()
-        for row in arr:
-            scores = row[5:] if arr.shape[1] > 6 else row[4:]
-            class_id = int(np.argmax(scores))
-            if class_id < 0 or class_id >= len(self._classes):
-                continue
-            label = self._classes[class_id]
-            if label in DISALLOWED_CLASSES or label != target:
-                continue
-            obj_conf = float(row[4]) if arr.shape[1] > 6 else 1.0
-            cls_conf = float(scores[class_id])
-            conf = obj_conf * cls_conf
-            cx, cy, w, h = (
-                float(row[0]) / self._input_size,
-                float(row[1]) / self._input_size,
-                float(row[2]) / self._input_size,
-                float(row[3]) / self._input_size,
-            )
-            box = BoundingBox(cx - w / 2.0, cy - h / 2.0, cx + w / 2.0, cy + h / 2.0)
-            checked = validate_detection(Detection(label, conf, box))
-            if checked is not None:
-                results.append(checked)
-        return results
+        return parse_yolo_outputs(
+            outputs=outputs,
+            classes=self._classes,
+            target_class=target_class,
+            input_size=self._input_size,
+        )

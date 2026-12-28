@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import random
 import shutil
@@ -49,6 +50,14 @@ def validate_label_file(label_path: Path, num_classes: int) -> int:
     return count
 
 
+def _image_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def split_dataset(
     images_dir: Path,
     labels_dir: Path,
@@ -57,6 +66,8 @@ def split_dataset(
     train_ratio: float = 0.7,
     val_ratio: float = 0.15,
     seed: int = 42,
+    dataset_source: str = "self-staged",
+    dataset_license: str = "local-project-use-only",
 ) -> dict[str, object]:
     """Deterministically validate and split images/labels into train/val/test folders."""
     safe_classes = validate_classes(classes)
@@ -69,15 +80,29 @@ def split_dataset(
     if not images:
         raise ValueError(f"No supported images found in {images_dir}")
 
-    # Validate labels before copying
+    # Validate labels & detect duplicate image bytes (prevents train/val/test leakage)
+    seen_hashes: dict[str, str] = {}
+    duplicate_files: list[str] = []
     total_boxes = 0
     background_images = 0
     for img in images:
+        img_hash = _image_sha256(img)
+        if img_hash in seen_hashes:
+            duplicate_files.append(f"{img.name} == {seen_hashes[img_hash]}")
+        else:
+            seen_hashes[img_hash] = img.name
+
         lbl = labels_dir / f"{img.stem}.txt"
         n_boxes = validate_label_file(lbl, len(safe_classes))
         total_boxes += n_boxes
         if n_boxes == 0:
             background_images += 1
+
+    if duplicate_files:
+        raise ValueError(
+            "Duplicate images detected (risk of train/val/test data leakage): "
+            + ", ".join(duplicate_files[:5])
+        )
 
     rng = random.Random(seed)  # noqa: S311
     shuffled = list(images)
@@ -120,10 +145,13 @@ def split_dataset(
 
     summary: dict[str, object] = {
         "classes": safe_classes,
+        "dataset_source": dataset_source,
+        "dataset_license": dataset_license,
         "total_images": n,
         "total_boxes": total_boxes,
         "background_images": background_images,
         "counts": {k: len(v) for k, v in splits.items()},
+        "duplicate_images_found": 0,
         "seed": seed,
     }
     (out_dir / "split_summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")

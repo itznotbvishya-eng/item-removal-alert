@@ -18,6 +18,7 @@ from app.services.detector import (
     MockDetector,
     OpenCVDNNDetector,
     compute_sha256,
+    parse_yolo_outputs,
     validate_detection,
 )
 from app.services.state_machine import AbsenceStateMachine
@@ -161,3 +162,36 @@ def test_invalid_config_rejected(client: TestClient) -> None:
         client.put("/api/admin/config", json=bad_region, headers={"X-CSRF-Token": csrf}).status_code
         == 422
     )
+
+
+def test_parse_yolo_outputs_yolov5_yolov8_nms_and_malformed() -> None:
+    classes = ["laptop", "person"]
+
+    # YOLOv5 layout: (1, N, 5 + C) with two overlapping laptop boxes + one person box
+    v5 = np.array(
+        [
+            [
+                [320.0, 320.0, 128.0, 128.0, 0.9, 0.95, 0.01],
+                [322.0, 318.0, 126.0, 126.0, 0.85, 0.90, 0.01],
+                [100.0, 100.0, 80.0, 160.0, 0.99, 0.01, 0.99],
+            ]
+        ],
+        dtype=np.float32,
+    )
+    res_v5 = parse_yolo_outputs(v5, classes=classes, target_class="laptop", input_size=640)
+    assert len(res_v5) == 1  # NMS collapsed overlapping box & dropped person class
+    assert res_v5[0].class_name == "laptop"
+
+    # YOLOv8 layout: (1, 4 + C, N) transposed (N > 4 + C)
+    v8 = np.zeros((1, 6, 10), dtype=np.float32)
+    v8[0, :, 0] = [320.0, 320.0, 160.0, 160.0, 0.88, 0.02]
+    v8[0, :, 1] = [100.0, 100.0, 80.0, 160.0, 0.02, 0.99]  # person -> rejected
+    res_v8 = parse_yolo_outputs(v8, classes=classes, target_class="laptop", input_size=640)
+    assert len(res_v8) == 1
+    assert abs(res_v8[0].confidence - 0.88) < 1e-4
+
+    # Malformed outputs never crash
+    assert parse_yolo_outputs(None, classes=classes, target_class="laptop") == []
+    assert parse_yolo_outputs("invalid", classes=classes, target_class="laptop") == []
+    assert parse_yolo_outputs(np.zeros((2, 2)), classes=classes, target_class="laptop") == []
+    assert parse_yolo_outputs(v5, classes=classes, target_class="person") == []

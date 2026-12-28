@@ -150,10 +150,13 @@
     container.appendChild(table);
   }
 
-  // Logout
+  // Logout (release any active local browser camera tracks before leaving)
   var logoutBtn = document.getElementById("logout-btn");
   if (logoutBtn) {
     logoutBtn.addEventListener("click", async function () {
+      if (typeof window.__iraStopLocalCamera === "function") {
+        window.__iraStopLocalCamera();
+      }
       try {
         await apiFetch("/api/auth/logout", { method: "POST" });
       } finally {
