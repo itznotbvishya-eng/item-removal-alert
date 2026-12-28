@@ -1,0 +1,10 @@
+# Example YOLO dataset configuration for Item Removal Alert (non-person objects only)
+path: ./ml/datasets/staged_item
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: laptop
+  1: box
+  2: backpack

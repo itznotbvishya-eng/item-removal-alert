@@ -114,6 +114,12 @@ To switch from mock mode to a real staged camera and ONNX object detector:
    ```
 4. Restart the app. If the model is missing, fails checksum verification, or the camera is unavailable/in use, the dashboard shows a clear **degraded/offline** banner instead of falsely reporting monitoring as active.
 
+## Optional: Train & Evaluate a Custom Object Detector
+
+Training a custom model is **completely optional** — Demo Mode and Browser Camera Mode run without a GPU, ML libraries, or downloaded weights.
+
+If you want to train and evaluate a custom non-person object detector (dataset validation & train/val/test split, optional Ultralytics YOLO training + ONNX export, SHA-256 verification, and precision/recall/false-alert rate evaluation), see [ml/README.md](ml/README.md).
+
 ## Roles & Permissions
 
 All permissions are enforced **server-side** on every route (`401` when unauthenticated, `403` when forbidden).

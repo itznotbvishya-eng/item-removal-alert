@@ -15,7 +15,7 @@ select = ["E", "F", "I", "B", "UP", "S", "SIM"]
 ignore = ["S101", "S104", "B008"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "tests"]
+known-first-party = ["app", "ml", "tests"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S107", "S108"]

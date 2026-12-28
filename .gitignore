@@ -41,6 +41,13 @@ models/*.pth
 models/*.tflite
 !models/README.md
 
+# Optional ML training artifacts (keep datasets, runs, and weights out of Git)
+ml/raw/
+ml/datasets/
+ml/runs/
+ml/*.pt
+ml/*.onnx
+
 # OS / IDE
 .DS_Store
 Thumbs.db
