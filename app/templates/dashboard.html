@@ -4,7 +4,56 @@
   <div id="degraded-banner" class="alert-banner alert-warn hidden" role="alert"></div>
   <div id="status-error" class="alert-banner alert-error hidden" role="alert"></div>
 
-  <section class="grid-2" aria-label="Monitoring status">
+  <div class="card mode-bar" role="region" aria-label="Monitoring mode selector">
+    <div class="mode-bar-inner">
+      <span class="label"><strong>Mode:</strong></span>
+      <div class="btn-row">
+        <button id="mode-demo-btn" class="btn btn-primary btn-sm" type="button">Demo Mode</button>
+        {% if user.role in ("admin", "operator") %}
+        <button id="mode-camera-btn" class="btn btn-secondary btn-sm" type="button">Browser Camera Mode (Local)</button>
+        {% endif %}
+      </div>
+      <span class="small muted">Frames stay strictly local; no continuous video is recorded or uploaded.</span>
+    </div>
+  </div>
+
+  <section id="browser-camera-panel" class="card hidden" aria-labelledby="bcam-heading">
+    <div class="section-header">
+      <h2 id="bcam-heading">Browser Camera Mode (Local Region Frame Comparison)</h2>
+      <span id="bcam-active-badge" class="pill pill-gray">BROWSER CAMERA OFF</span>
+    </div>
+    <div id="bcam-error" class="alert-banner alert-error hidden" role="alert"></div>
+    <p id="bcam-status" class="small muted">
+      Click <strong>Start Local Camera</strong> to grant browser permission. Frames are analyzed strictly in browser memory.
+    </p>
+    <div class="grid-2">
+      <div>
+        <video id="bcam-video" class="hidden" playsinline muted></video>
+        <canvas id="bcam-canvas" class="bcam-canvas" width="640" height="360" aria-label="Local browser camera preview with monitored region"></canvas>
+      </div>
+      <div>
+        <div class="status-row">
+          <span class="label">Local state:</span>
+          <span id="bcam-state" class="pill pill-gray" aria-live="polite">WAITING</span>
+        </div>
+        <div class="status-row">
+          <span class="label">Mean region change:</span>
+          <span id="bcam-diff">—</span>
+        </div>
+        <div class="btn-row">
+          <button id="bcam-start-btn" class="btn btn-primary" type="button">Start Local Camera</button>
+          <button id="bcam-baseline-btn" class="btn btn-secondary" type="button" disabled>Capture Baseline</button>
+          <button id="bcam-stop-btn" class="btn btn-danger" type="button" disabled>Stop Camera</button>
+        </div>
+        <p class="small muted disclaimer-box">
+          <strong>Prototype limit:</strong> Compares pixel change inside the marked region against your captured baseline.
+          Shadows, reflections, or lighting shifts can cause changes. It does not identify objects, people, or intent.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section id="demo-mode-panel" class="grid-2" aria-label="Monitoring status">
     <div class="card">
       <h1>Live Monitoring Status</h1>
       <div class="status-row">
@@ -38,10 +87,11 @@
 
       {% if detector_mode == "mock" and user.role in ("admin", "operator") %}
       <div class="demo-controls">
-        <h2>Mock Mode Demo Controls</h2>
-        <p class="small muted">Simulate placing or removing the staged object without a webcam.</p>
+        <h2>Demo Mode Controls</h2>
+        <p class="small muted">Simulate placing, briefly missing, or removing the staged object without a webcam.</p>
         <div class="btn-row">
           <button id="mock-present-btn" class="btn btn-secondary" type="button">Place Item in Area</button>
+          <button id="mock-brief-miss-btn" class="btn btn-secondary" type="button">Simulate Brief Miss</button>
           <button id="mock-absent-btn" class="btn btn-warn" type="button">Remove Item from Area</button>
         </div>
       </div>
@@ -75,4 +125,7 @@
     </div>
   </section>
 </div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/camera_mode.js" defer></script>
 {% endblock %}

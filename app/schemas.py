@@ -75,3 +75,10 @@ class AlertReviewRequest(BaseModel):
 
 class MockPresenceRequest(BaseModel):
     present: bool
+
+
+class LocalCameraEventRequest(BaseModel):
+    """Metadata-only event from browser-local camera mode (no frames are uploaded)."""
+
+    event_type: Literal["trigger", "return"]
+    episode_key: str = Field(min_length=4, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")

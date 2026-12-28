@@ -71,6 +71,17 @@ There is **no default username or password**.
 > **Production note:** When `APP_ENV=production`, the app refuses to start unless `SESSION_SECRET` is set to a strong random string of at least 32 characters. Generate one with:
 > `python -c "import secrets; print(secrets.token_urlsafe(48))"`
 
+## Two Operating Modes
+
+1. **Demo Mode (Default — no webcam or model needed)**
+   - Uses the deterministic mock detector and synthetic tabletop feed.
+   - Provides **Place Item in Area**, **Simulate Brief Miss**, and **Remove Item from Area** buttons on the Dashboard (`/`).
+2. **Browser Camera Mode (Local in-browser processing)**
+   - Switch to **Browser Camera Mode (Local)** on the Dashboard (`/`) as an Admin or Operator.
+   - Uses `navigator.mediaDevices.getUserMedia` (allowed via `Permissions-Policy: camera=(self)`) and processes frames strictly inside browser memory via `RegionComparisonDetector` ([camera_mode.js](app/static/camera_mode.js)).
+   - Zero video or image frames are uploaded or saved. Only neutral metadata (`trigger` / `return`) is sent to `POST /api/alerts/local-event`.
+   - **Prototype limitation:** The browser frame-comparison prototype measures mean pixel change inside the marked region relative to a captured baseline. Shadows, reflections, lighting shifts, or occlusion can cause changes. It does not identify objects, people, or intent.
+
 ## Mock Mode & Demo Walkthrough
 
 Mock mode (`DETECTOR_MODE=mock`, `CAMERA_MODE=synthetic`) is the default so anyone can run, test, and demo the project without a webcam or downloaded weights.

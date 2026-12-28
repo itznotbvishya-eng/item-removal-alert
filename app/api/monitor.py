@@ -19,8 +19,8 @@ from app.db.models import (
     UserRole,
 )
 from app.deps import AuthContext, get_db, require_auth, require_roles, verify_csrf
-from app.schemas import AlertReviewRequest, MockPresenceRequest
-from app.services.monitor import MonitorService
+from app.schemas import AlertReviewRequest, LocalCameraEventRequest, MockPresenceRequest
+from app.services.monitor import NEUTRAL_ALERT_MESSAGE, MonitorService
 
 router = APIRouter(prefix="/api", tags=["monitor"])
 
@@ -291,3 +291,78 @@ def toggle_mock_presence(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
         ) from exc
+
+
+@router.post("/alerts/local-event")
+def record_local_camera_event(
+    payload: LocalCameraEventRequest,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_roles(UserRole.ADMIN, UserRole.OPERATOR)),
+    _csrf: None = Depends(verify_csrf),
+) -> dict[str, Any]:
+    """Persist metadata-only alert trigger/return from browser-local camera processing.
+
+    No camera frames or video bytes are ever sent to or stored by this endpoint.
+    """
+    if payload.event_type == "trigger":
+        existing_active = db.execute(
+            select(AlertRecord).where(AlertRecord.is_active.is_(True)).limit(1)
+        ).scalar_one_or_none()
+        if existing_active is not None:
+            return {"status": "duplicate_ignored", "alert": _serialize_alert(existing_active)}
+
+        cfg = db.get(MonitorConfig, 1)
+        target_class = cfg.target_class if cfg else "object"
+        alert = AlertRecord(
+            target_class=target_class,
+            message=NEUTRAL_ALERT_MESSAGE,
+            state=MonitorState.ALERT.value,
+            review_status=AlertReviewStatus.OPEN.value,
+            is_active=True,
+            episode_key=f"local-{payload.episode_key}",
+            snapshot_filename=None,
+            triggered_at=datetime.now(UTC),
+            version=1,
+        )
+        db.add(alert)
+        db.flush()
+        db.add(
+            AlertEvent(
+                alert_id=alert.id,
+                event_type="ALERT_TRIGGERED",
+                from_state=MonitorState.POSSIBLY_ABSENT.value,
+                to_state=MonitorState.ALERT.value,
+                actor_role=auth.user.role,
+                note=f"{NEUTRAL_ALERT_MESSAGE} (local browser camera mode; no frames uploaded)",
+            )
+        )
+        db.commit()
+        db.refresh(alert)
+        return {"status": "created", "alert": _serialize_alert(alert)}
+
+    active = db.execute(
+        select(AlertRecord)
+        .where(AlertRecord.is_active.is_(True))
+        .order_by(AlertRecord.triggered_at.desc())
+        .limit(1)
+    ).scalar_one_or_none()
+    if active is None:
+        return {"status": "no_active_alert"}
+
+    active.is_active = False
+    active.returned_at = datetime.now(UTC)
+    active.state = MonitorState.ITEM_PRESENT.value
+    active.version += 1
+    db.add(
+        AlertEvent(
+            alert_id=active.id,
+            event_type="ITEM_RETURNED",
+            from_state=MonitorState.ALERT.value,
+            to_state=MonitorState.ITEM_PRESENT.value,
+            actor_role=auth.user.role,
+            note="Target item returned inside monitored area (local browser camera mode).",
+        )
+    )
+    db.commit()
+    db.refresh(active)
+    return {"status": "returned", "alert": _serialize_alert(active)}

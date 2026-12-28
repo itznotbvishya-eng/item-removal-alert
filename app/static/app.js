@@ -228,6 +228,7 @@
       var degEl = document.getElementById("degraded-banner");
       try {
         var st = await apiFetch("/api/status");
+        window.__iraConfig = st.config;
         hideBanner(errEl);
         if (st.degraded) {
           showBanner(

@@ -17,6 +17,7 @@ def test_security_headers_and_html_pages(app: Any, client: TestClient) -> None:
     assert "First-Run Admin Setup" in setup_page.text
     assert setup_page.headers["x-content-type-options"] == "nosniff"
     assert setup_page.headers["x-frame-options"] == "DENY"
+    assert "camera=(self)" in setup_page.headers["permissions-policy"]
     assert "default-src 'self'" in setup_page.headers["content-security-policy"]
 
     admin_csrf = setup_admin(client)
@@ -151,3 +152,63 @@ def test_region_iou_and_custom_mock_detections() -> None:
     results = det.detect(np.zeros((100, 100, 3), dtype=np.uint8), "laptop")
     assert len(results) == 1
     assert results[0].class_name == "laptop"
+
+
+def test_local_camera_event_metadata_api(app: Any, client: TestClient) -> None:
+    # Unauthenticated -> 401
+    assert (
+        client.post(
+            "/api/alerts/local-event",
+            json={"event_type": "trigger", "episode_key": "ep-001"},
+        ).status_code
+        == 401
+    )
+
+    admin_csrf = setup_admin(client)
+    vw_client, vw_csrf = create_and_login(
+        app, client, admin_csrf, "viewer3", "ViewerPass123", "viewer"
+    )
+    assert (
+        vw_client.post(
+            "/api/alerts/local-event",
+            json={"event_type": "trigger", "episode_key": "ep-001"},
+            headers={"X-CSRF-Token": vw_csrf},
+        ).status_code
+        == 403
+    )
+
+    # Missing CSRF -> 403
+    assert (
+        client.post(
+            "/api/alerts/local-event",
+            json={"event_type": "trigger", "episode_key": "ep-001"},
+        ).status_code
+        == 403
+    )
+
+    # Trigger -> duplicate ignored -> return
+    r1 = client.post(
+        "/api/alerts/local-event",
+        json={"event_type": "trigger", "episode_key": "ep-001"},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert r1.status_code == 200
+    assert r1.json()["status"] == "created"
+    assert r1.json()["alert"]["message"] == "Target item absent from monitored area."
+
+    r2 = client.post(
+        "/api/alerts/local-event",
+        json={"event_type": "trigger", "episode_key": "ep-002"},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert r2.status_code == 200
+    assert r2.json()["status"] == "duplicate_ignored"
+
+    r3 = client.post(
+        "/api/alerts/local-event",
+        json={"event_type": "return", "episode_key": "ep-001"},
+        headers={"X-CSRF-Token": admin_csrf},
+    )
+    assert r3.status_code == 200
+    assert r3.json()["status"] == "returned"
+    assert r3.json()["alert"]["is_active"] is False
