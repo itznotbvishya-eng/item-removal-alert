@@ -96,3 +96,10 @@ Expected `test_predictions.json` format (mapping image stem → list of predicte
 - Temporary occlusion, shadows, glare, and reflections can cause low-confidence misses or false detections.
 - Always pair detector output with the application's **absence delay** and **human review**; never treat model output as proof of theft or intent.
 - No training datasets, runs, or `.onnx` weights are committed to Git.
+
+## 6. External Dataset Attribution
+
+- **Dataset**: Roboflow Universe `aahanaproject/laptop-toapp`, version `7`
+- **Source URL**: https://universe.roboflow.com/aahanaproject/laptop-toapp (dataset version: https://universe.roboflow.com/aahanaproject/laptop-toapp/dataset/7)
+- **License**: **CC BY 4.0**
+- **Local ignored path**: `ml/datasets/laptop_roboflow_v7/` (excluded from Git via `.gitignore`)
